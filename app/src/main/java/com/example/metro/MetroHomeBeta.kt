@@ -6,11 +6,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -72,25 +74,54 @@ fun MetroHomeBeta(
     ) {
         Text("Start", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Light)
         Spacer(Modifier.height(12.dp))
-        // Wide spans a row; medium spans two small cells. The beta renderer
-        // deliberately keeps ordering deterministic until drag/drop is integrated.
-        tiles.forEach { tile ->
-            val tileHeight = when (tile.size) {
-                MetroTileSize.SMALL -> 76.dp
-                MetroTileSize.MEDIUM -> 156.dp
-                MetroTileSize.WIDE -> 156.dp
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(if (tile.size == MetroTileSize.SMALL) 0.48f else 1f)
-                    .height(tileHeight)
-                    .background(tile.color)
-                    .clickable { onOpenTile(tile) }
-                    .padding(12.dp),
-                contentAlignment = Alignment.BottomStart
-            ) {
-                Text(tile.label, color = Color.White, fontSize = 15.sp)
+        // Pair adjacent small tiles in a tight two-column Metro grid.
+        // Medium tiles occupy one column; wide tiles occupy both columns.
+        var index = 0
+        while (index < tiles.size) {
+            val tile = tiles[index]
+            if (tile.size == MetroTileSize.WIDE) {
+                MetroTileCell(tile, onOpenTile, Modifier.fillMaxWidth().height(156.dp))
+                index++
+            } else {
+                val next = tiles.getOrNull(index + 1)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    MetroTileCell(
+                        tile,
+                        onOpenTile,
+                        Modifier.weight(1f).height(if (tile.size == MetroTileSize.SMALL) 76.dp else 156.dp)
+                    )
+                    if (next != null && next.size != MetroTileSize.WIDE) {
+                        MetroTileCell(
+                            next,
+                            onOpenTile,
+                            Modifier.weight(1f).height(if (next.size == MetroTileSize.SMALL) 76.dp else 156.dp)
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                index += if (next != null && next.size != MetroTileSize.WIDE) 2 else 1
             }
         }
+    }
+}
+
+@Composable
+private fun MetroTileCell(
+    tile: MetroTile,
+    onOpenTile: (MetroTile) -> Unit,
+    modifier: Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(tile.color)
+            .clickable { onOpenTile(tile) }
+            .padding(12.dp),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        Text(tile.label, color = Color.White, fontSize = 15.sp)
     }
 }
