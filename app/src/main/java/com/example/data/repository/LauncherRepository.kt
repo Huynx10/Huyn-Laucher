@@ -73,12 +73,12 @@ class LauncherRepository(
             app.launcherComponent, app.launcherUserSerial, app.packageName
         ) != null
     },
+    // Deterministic catalog source for integration tests; Android discovery remains the default.
+    private val discoverLauncherApps: (() -> List<AppItem>)? = null,
     // Test seam: failed Room writes must not release the widget host's live binding.
     private val releaseWidgetBinding: (Int) -> Unit = { id ->
         LumiaWidgetHostManager.getInstance(context).releaseWidgetId(id)
-    },
-    // Deterministic catalog source for integration tests; Android discovery remains the default.
-    private val discoverLauncherApps: (() -> List<AppItem>)? = null
+    }
 ) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("lumia_launcher_prefs", Context.MODE_PRIVATE)
