@@ -10,8 +10,8 @@ class MetroLayoutStore(context: Context) {
 
     // Null means never initialized or invalid, while [] is an intentional empty Home.
     fun read(): List<MetroEntry>? {
-        val raw = preferences.getString("tiles", null) ?: return null
         return try {
+            val raw = preferences.getString("tiles", null) ?: return null
             val array = JSONArray(raw)
             (0 until array.length()).map { index ->
                 val item = array.getJSONObject(index)

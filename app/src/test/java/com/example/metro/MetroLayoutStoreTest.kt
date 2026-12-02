@@ -30,6 +30,17 @@ class MetroLayoutStoreTest {
         assertTrue(store.hasStoredLayout())
         assertEquals(emptyList<MetroEntry>(), MetroLayoutStore(context).read())
     }
+    @Test fun wrongPreferenceTypeDoesNotCrashOrEraseData() {
+        val prefs = context.getSharedPreferences("metro_home_v1", Context.MODE_PRIVATE)
+        prefs.edit().putInt("tiles", 42).commit()
+        assertNull(MetroLayoutStore(context).read())
+        assertTrue(MetroLayoutStore(context).hasStoredLayout())
+        assertEquals(42, prefs.getInt("tiles", -1))
+    }
+    @Test fun gapPersistsAcrossStoreRecreation() {
+        assertTrue(MetroLayoutStore(context).writeGap(8))
+        assertEquals(8, MetroLayoutStore(context).readGap())
+    }
     @Test fun malformedDataIsNotDeleted() {
         val prefs = context.getSharedPreferences("metro_home_v1", Context.MODE_PRIVATE)
         prefs.edit().putString("tiles", "broken").commit()
