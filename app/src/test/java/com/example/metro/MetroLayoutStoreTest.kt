@@ -30,6 +30,11 @@ class MetroLayoutStoreTest {
         assertTrue(store.hasStoredLayout())
         assertEquals(emptyList<MetroEntry>(), MetroLayoutStore(context).read())
     }
+    @Test fun widgetBindingAndProviderSurviveReopen() {
+        val widget = MetroEntry("widget:42", MetroSize.WIDE, 42, "test.clock/.Provider", "Clock", 180, 300)
+        assertTrue(MetroLayoutStore(context).write(listOf(widget)))
+        assertEquals(listOf(widget), MetroLayoutStore(context).read())
+    }
     @Test fun wrongPreferenceTypeDoesNotCrashOrEraseData() {
         val prefs = context.getSharedPreferences("metro_home_v1", Context.MODE_PRIVATE)
         prefs.edit().putInt("tiles", 42).commit()

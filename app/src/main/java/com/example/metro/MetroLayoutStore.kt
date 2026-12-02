@@ -17,7 +17,10 @@ class MetroLayoutStore(context: Context) {
                 val item = array.getJSONObject(index)
                 val key = item.getString("appKey")
                 require(key.isNotBlank())
-                MetroEntry(key, MetroSize.valueOf(item.getString("size")))
+                MetroEntry(key, MetroSize.valueOf(item.getString("size")),
+                    item.optInt("widgetId", -1), item.optString("widgetProvider", ""),
+                    item.optString("widgetLabel", ""), item.optInt("widgetMinWidthDp", 0).coerceAtLeast(0),
+                    item.optInt("widgetMinHeightDp", 0).coerceAtLeast(0))
             }.distinctBy { it.appKey }
         } catch (_: Exception) {
             // Keep damaged input for recovery; callers must not silently overwrite it.
@@ -35,7 +38,10 @@ class MetroLayoutStore(context: Context) {
         require(entries.all { it.appKey.isNotBlank() })
         require(entries.map { it.appKey }.distinct().size == entries.size)
         val array = JSONArray()
-        entries.forEach { array.put(JSONObject().put("appKey", it.appKey).put("size", it.size.name)) }
+        entries.forEach { array.put(JSONObject().put("appKey", it.appKey).put("size", it.size.name)
+            .put("widgetId", it.widgetId).put("widgetProvider", it.widgetProvider)
+            .put("widgetLabel", it.widgetLabel).put("widgetMinWidthDp", it.widgetMinWidthDp)
+            .put("widgetMinHeightDp", it.widgetMinHeightDp)) }
         return preferences.edit().putString("tiles", array.toString()).commit()
     }
 }

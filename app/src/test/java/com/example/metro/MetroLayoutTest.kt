@@ -31,6 +31,13 @@ class MetroLayoutTest {
         assertEquals(listOf(original[1], original[2], original[0]), reorderMetroTiles(original, "a", "c"))
         assertEquals(listOf(original[1], original[0]), reorderMetroTiles(original.take(2), "a", "b"))
     }
+    @Test fun nativeWidgetKeepsMinimumHeightAndDoesNotOverlapFollowingTile() {
+        val widget = MetroEntry("widget:1", MetroSize.WIDE, 1, "clock/.Provider", "Clock", 200, 300)
+        val result = packMetroTiles(listOf(widget, MetroEntry("app")), 70f, 4f)
+        assertEquals(4, result.first().columns)
+        assertTrue(result.first().rows * 74 - 4 >= 300)
+        assertTrue(result[1].row >= result.first().rows)
+    }
     @Test fun emptyLayoutStaysEmptyAndProfilesStayDistinct() {
         assertTrue(packMetroTiles(emptyList()).isEmpty())
         assertEquals(2, packMetroTiles(listOf(MetroEntry("app:0"), MetroEntry("app:10"), MetroEntry("app:0"))).size)

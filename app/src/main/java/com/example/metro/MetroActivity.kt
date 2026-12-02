@@ -1,5 +1,9 @@
 package com.example.metro
 
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -7,6 +11,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -17,9 +23,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.LauncherPage
+import com.example.data.model.WidgetProviderItem
+import com.example.ui.widget.LumiaWidgetHostManager
 import com.example.ui.components.AppDrawer
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.LauncherViewModel
@@ -37,6 +46,8 @@ class MetroActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, homeRequest) } }
     }
+    override fun onStart() { super.onStart(); LumiaWidgetHostManager.getInstance(this).startListening() }
+    override fun onStop() { LumiaWidgetHostManager.getInstance(this).stopListening(); super.onStop() }
     override fun onResume() { super.onResume(); model.refreshApps(fromResume = true) }
 }
 
@@ -45,6 +56,12 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
     val context = LocalContext.current
     val apps by model.apps.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
+    val widgets by model.installedWidgets.collectAsStateWithLifecycle()
+    val host = remember(context) { LumiaWidgetHostManager.getInstance(context) }
+    val availableWidthDp = LocalConfiguration.current.screenWidthDp - 24
+    var pendingWidgetId by rememberSaveable { mutableIntStateOf(-1) }
+    var pendingProvider by rememberSaveable { mutableStateOf("") }
+    var replacingKey by rememberSaveable { mutableStateOf<String?>(null) }
     val store = remember { MetroLayoutStore(context) }
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<MetroEntry>>(emptyList()) }
@@ -64,14 +81,63 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
         corrupt = result.first == null && result.second
         loaded = true
     }
-    fun save(next: List<MetroEntry>) {
-        if (!loaded || saving || corrupt) return
+    fun save(next: List<MetroEntry>, completed: (Boolean) -> Unit = {}) {
+        if (!loaded || saving || corrupt) { completed(false); return }
         saving = true
         scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { store.write(next) }.getOrDefault(false) }
-            if (ok) entries = next
+            if (ok) {
+                val keptIds = next.filter { it.isWidget }.map { it.widgetId }.toSet()
+                entries.filter { it.isWidget && it.widgetId !in keptIds }.forEach { host.releaseWidgetId(it.widgetId) }
+                entries = next
+            }
             else Toast.makeText(context, "Không lưu được bố cục. Hãy thử lại.", Toast.LENGTH_SHORT).show()
             saving = false
+            completed(ok)
+        }
+    }
+    fun cancelWidget() {
+        host.releaseWidgetId(pendingWidgetId)
+        pendingWidgetId = -1; pendingProvider = ""; replacingKey = null
+    }
+    fun finishWidget() {
+        val id = pendingWidgetId
+        val provider = host.findProviderItem(pendingProvider)
+        if (id <= 0 || provider == null || host.appWidgetManager.getAppWidgetInfo(id)?.provider?.flattenToString() != pendingProvider) {
+            cancelWidget(); return
+        }
+        val entry = MetroEntry(replacingKey ?: "widget:$id", MetroSize.WIDE, id, provider.providerComponent,
+            provider.label, provider.minWidthDp, provider.minHeightDp)
+        val next = if (replacingKey == null) entries + entry else entries.map { if (it.appKey == replacingKey) entry else it }
+        pendingWidgetId = -1; pendingProvider = ""; replacingKey = null
+        save(next) { ok -> if (!ok) host.releaseWidgetId(id) else drawer = false }
+    }
+    val configuration = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) finishWidget() else cancelWidget()
+    }
+    fun configureOrFinish() {
+        val component = host.getConfigureComponent(pendingWidgetId, pendingProvider)
+        if (component == null) finishWidget()
+        else runCatching { configuration.launch(Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+            .setComponent(component).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)) }
+            .onFailure { cancelWidget(); Toast.makeText(context, "Không mở được cấu hình widget.", Toast.LENGTH_SHORT).show() }
+    }
+    val binding = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) configureOrFinish() else cancelWidget()
+    }
+    fun addWidget(provider: WidgetProviderItem, oldKey: String? = null) {
+        if (saving || corrupt || !loaded || pendingWidgetId > 0) return
+        if (provider.minWidthDp > availableWidthDp) {
+            Toast.makeText(context, "Widget cần màn hình rộng hơn.", Toast.LENGTH_SHORT).show(); return
+        }
+        val id = host.allocateWidgetId()
+        if (id <= 0) return
+        pendingWidgetId = id; pendingProvider = provider.providerComponent; replacingKey = oldKey
+        if (host.bindWidgetIfAllowed(id, provider.providerComponent)) configureOrFinish()
+        else {
+            val intent = host.createBindPermissionIntent(id, provider.providerComponent)
+            if (intent == null) cancelWidget()
+            else runCatching { binding.launch(intent) }.onFailure { cancelWidget() }
         }
     }
     BackHandler(drawer || editing || preferences) {
@@ -83,6 +149,8 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
                 apps = apps,
                 homePages = listOf(LauncherPage("metro", "Metro Home")),
                 settings = settings,
+                installedWidgets = widgets,
+                onPinWidgetToPage = { provider, _ -> addWidget(provider) },
                 onLaunchApp = { app ->
                     if (!model.launchApp(app)) Toast.makeText(context, "Không mở được ứng dụng.", Toast.LENGTH_SHORT).show()
                 },
@@ -103,7 +171,14 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
                 onOpenApp = { app ->
                     if (!model.launchApp(app)) Toast.makeText(context, "Không mở được ứng dụng.", Toast.LENGTH_SHORT).show()
                 },
-                onChange = { save(it) }
+                onChange = { save(it) },
+                onRebindWidget = { entry -> host.findProviderItem(entry.widgetProvider)?.let { addWidget(it, entry.appKey) } },
+                canConfigureWidget = { host.canReconfigureWidget(it.widgetId, it.widgetProvider) },
+                onConfigureWidget = { entry ->
+                    if (host.canReconfigureWidget(entry.widgetId, entry.widgetProvider)) runCatching {
+                        host.appWidgetHost.startAppWidgetConfigureActivityForResult(context as Activity, entry.widgetId, 0, 8202, null)
+                    }.onFailure { Toast.makeText(context, "Không mở được cài đặt widget.", Toast.LENGTH_SHORT).show() }
+                }
             )
         }
         if (corrupt && showCorruptWarning) AlertDialog(
