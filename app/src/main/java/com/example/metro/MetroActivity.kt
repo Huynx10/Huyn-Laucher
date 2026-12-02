@@ -30,16 +30,18 @@ import kotlinx.coroutines.withContext
 /** Standalone app entry. Classic's activity remains source-only, not an exported Home. */
 class MetroActivity : ComponentActivity() {
     private val model: LauncherViewModel by viewModels { LauncherViewModel.Factory }
+    private var homeRequest by mutableIntStateOf(0)
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); homeRequest++ }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model) } }
+        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, homeRequest) } }
     }
     override fun onResume() { super.onResume(); model.refreshApps(fromResume = true) }
 }
 
 @Composable
-private fun MetroApp(model: LauncherViewModel) {
+private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
     val context = LocalContext.current
     val apps by model.apps.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -52,9 +54,12 @@ private fun MetroApp(model: LauncherViewModel) {
     var drawer by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var preferences by rememberSaveable { mutableStateOf(false) }
-    var gap by rememberSaveable { mutableIntStateOf(4) }
+    var gap by remember { mutableIntStateOf(4) }
+    var showCorruptWarning by remember { mutableStateOf(true) }
+    LaunchedEffect(homeRequest) { drawer = false; editing = false; preferences = false }
     LaunchedEffect(store) {
         val result = withContext(Dispatchers.IO) { store.read() to store.hasStoredLayout() }
+        gap = withContext(Dispatchers.IO) { store.readGap() }
         entries = result.first.orEmpty()
         corrupt = result.first == null && result.second
         loaded = true
@@ -101,17 +106,24 @@ private fun MetroApp(model: LauncherViewModel) {
                 onChange = { save(it) }
             )
         }
-        if (corrupt) AlertDialog(
+        if (corrupt && showCorruptWarning) AlertDialog(
             onDismissRequest = {}, title = { Text("Chưa đọc được bố cục") },
             text = { Text("Dữ liệu cũ vẫn được giữ. Có thể mở ứng dụng từ danh sách.") },
-            confirmButton = { TextButton(onClick = { drawer = true }) { Text("Ứng dụng") } }
+            confirmButton = { TextButton(onClick = { showCorruptWarning = false; drawer = true }) { Text("Ứng dụng") } }
         )
         if (preferences) AlertDialog(
             onDismissRequest = { preferences = false }, title = { Text("Cài đặt") },
             text = { Column {
                 Text("Khoảng cách ô")
                 Row { listOf(2, 4, 8).forEach { value ->
-                    TextButton(onClick = { gap = value }) { Text(if (gap == value) "$value ✓" else "$value") }
+                    TextButton(enabled = !saving, onClick = {
+                        saving = true
+                        scope.launch {
+                            if (withContext(Dispatchers.IO) { store.writeGap(value) }) gap = value
+                            else Toast.makeText(context, "Không lưu được cài đặt.", Toast.LENGTH_SHORT).show()
+                            saving = false
+                        }
+                    }) { Text(if (gap == value) "$value ✓" else "$value") }
                 } }
                 TextButton(onClick = {
                     runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }

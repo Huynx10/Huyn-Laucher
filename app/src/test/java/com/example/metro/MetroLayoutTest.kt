@@ -26,6 +26,11 @@ class MetroLayoutTest {
         assertEquals(original, reorderMetroTiles(original, "missing", "a"))
         assertEquals(original, reorderMetroTiles(original, "a", "missing"))
     }
+    @Test fun forwardReorderCanReachLastPosition() {
+        val original = listOf(MetroEntry("a"), MetroEntry("b"), MetroEntry("c"))
+        assertEquals(listOf(original[1], original[2], original[0]), reorderMetroTiles(original, "a", "c"))
+        assertEquals(listOf(original[1], original[0]), reorderMetroTiles(original.take(2), "a", "b"))
+    }
     @Test fun emptyLayoutStaysEmptyAndProfilesStayDistinct() {
         assertTrue(packMetroTiles(emptyList()).isEmpty())
         assertEquals(2, packMetroTiles(listOf(MetroEntry("app:0"), MetroEntry("app:10"), MetroEntry("app:0"))).size)

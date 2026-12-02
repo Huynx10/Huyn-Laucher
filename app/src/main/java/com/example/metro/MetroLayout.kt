@@ -31,6 +31,6 @@ fun reorderMetroTiles(entries: List<MetroEntry>, movingKey: String, beforeKey: S
     val moving = entries.firstOrNull { it.appKey == movingKey } ?: return entries
     if (entries.none { it.appKey == beforeKey }) return entries
     val result = entries.filterNot { it.appKey == movingKey }.toMutableList()
-    result.add(result.indexOfFirst { it.appKey == beforeKey }, moving)
+    result.add(entries.indexOfFirst { it.appKey == beforeKey }.coerceAtMost(result.size), moving)
     return result
 }

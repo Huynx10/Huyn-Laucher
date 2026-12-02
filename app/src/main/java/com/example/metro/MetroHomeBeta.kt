@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,10 +20,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import com.example.data.model.AppItem
 import com.example.ui.components.rememberAppIcon
 
@@ -44,6 +47,7 @@ fun MetroHomeBeta(
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (editing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onOpenDrawer, enabled = !busy) { Text("Thêm ứng dụng") }
+                    TextButton(onClick = onSettings) { Text("Cài đặt") }
             TextButton(onClick = onSettings) { Text("Cài đặt") }
             TextButton(onClick = onDone) { Text("Xong") }
         }
@@ -64,6 +68,7 @@ fun MetroHomeBeta(
                 if (entries.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Ghim ứng dụng để bắt đầu", color = Color.White)
                     TextButton(onClick = onOpenDrawer, enabled = !busy) { Text("Thêm ứng dụng") }
+                    TextButton(onClick = onSettings) { Text("Cài đặt") }
                 }
                 placements.forEach { placement -> key(placement.entry.appKey) {
                     val entry = placement.entry
@@ -72,17 +77,18 @@ fun MetroHomeBeta(
                     var drag by remember { mutableStateOf(Offset.Zero) }
                     val pitchPx = with(density) { pitch.toPx() }
                     Box(Modifier.offset(pitch * placement.column, pitch * placement.row)
+                        .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
                         .size(unit * entry.size.columns + gap * (entry.size.columns - 1), unit * entry.size.rows + gap * (entry.size.rows - 1))
                         .background(Color(0xFF0078D7))
                         .then(if (editing && selected == entry.appKey) Modifier.border(2.dp, Color.White) else Modifier)
-                        .semantics { customActions = listOf(CustomAccessibilityAction("Chỉnh sửa ô") {
+                        .semantics { contentDescription = app?.label ?: "Ứng dụng không khả dụng"; customActions = listOf(CustomAccessibilityAction("Chỉnh sửa ô") {
                             selected = entry.appKey; onEdit(); true
                         }) }
                         .combinedClickable(onClick = {
                             if (editing) selected = entry.appKey else app?.let(onOpenApp)
                         }, onLongClick = { selected = entry.appKey; onEdit() })
                         .pointerInput(entry.appKey, entries, editing, busy) {
-                            if (editing && !busy) detectDragGesturesAfterLongPress(
+                            if (editing && !busy) detectDragGestures(
                                 onDragStart = { drag = Offset.Zero; selected = entry.appKey },
                                 onDrag = { change, delta -> change.consume(); drag += delta },
                                 onDragCancel = { drag = Offset.Zero },

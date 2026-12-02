@@ -25,6 +25,9 @@ class MetroLayoutStore(context: Context) {
         }
     }
 
+    fun readGap(): Int = runCatching { preferences.getInt("gap", 4) }.getOrDefault(4).coerceIn(2, 8)
+    fun writeGap(gap: Int): Boolean = preferences.edit().putInt("gap", gap.coerceIn(2, 8)).commit()
+
     fun hasStoredLayout(): Boolean = preferences.contains("tiles")
 
     /** Run on IO dispatcher; publish UI state only after durable success. */
