@@ -152,7 +152,7 @@ dependencies {
 }
 
 tasks.withType<Test> {
-  failFast = true
+  failFast = false // Retain complete regression evidence; any failure still fails CI.
   timeout.set(Duration.ofMinutes(2))
   testLogging {
     events("passed", "failed", "skipped")

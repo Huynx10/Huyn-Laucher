@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 
 /** Standalone app entry. Classic's activity remains source-only, not an exported Home. */
 class MetroActivity : ComponentActivity() {
+    private val layoutModel: MetroLayoutViewModel by viewModels()
     private val model: LauncherViewModel by viewModels { LauncherViewModel.Factory }
     private var widgetResult by mutableStateOf<Int?>(null)
     @Deprecated("Platform AppWidgetHost result bridge")
@@ -51,7 +52,7 @@ class MetroActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, homeRequest, widgetResult) { widgetResult = null } } }
+        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, layoutModel, homeRequest, widgetResult) { widgetResult = null } } }
     }
     override fun onStart() { super.onStart(); LumiaWidgetHostManager.getInstance(this).startListening() }
     override fun onStop() { LumiaWidgetHostManager.getInstance(this).stopListening(); super.onStop() }
@@ -59,7 +60,7 @@ class MetroActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MetroApp(model: LauncherViewModel, homeRequest: Int, widgetResult: Int?, consumeWidgetResult: () -> Unit) {
+private fun MetroApp(model: LauncherViewModel, layoutModel: MetroLayoutViewModel, homeRequest: Int, widgetResult: Int?, consumeWidgetResult: () -> Unit) {
     val context = LocalContext.current
     val apps by model.apps.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -70,46 +71,21 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int, widgetResult: I
     var pendingProvider by rememberSaveable { mutableStateOf("") }
     var widgetReady by rememberSaveable { mutableStateOf(false) }
     var replacingKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val store = remember { MetroLayoutStore(context) }
-    val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf<List<MetroEntry>>(emptyList()) }
-    var loaded by remember { mutableStateOf(false) }
-    var corrupt by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    val layout by layoutModel.state.collectAsStateWithLifecycle()
+    val entries = layout.entries
+    val loaded = layout.loaded
+    val corrupt = layout.corrupt
+    val saving = layout.saving
+    val gap = layout.gap
     var drawer by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var preferences by rememberSaveable { mutableStateOf(false) }
-    var gap by remember { mutableIntStateOf(4) }
     var showCorruptWarning by remember { mutableStateOf(true) }
     LaunchedEffect(homeRequest) { drawer = false; editing = false; preferences = false }
-    LaunchedEffect(store) {
-        val result = withContext(Dispatchers.IO) { store.read() to store.hasStoredLayout() }
-        gap = withContext(Dispatchers.IO) { store.readGap() }
-        entries = result.first.orEmpty()
-        corrupt = result.first == null && result.second
-        loaded = true
+    LaunchedEffect(layout.error) {
+        layout.error?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); layoutModel.clearError() }
     }
-    fun save(next: List<MetroEntry>, completed: (Boolean) -> Unit = {}) {
-        if (!loaded || saving || corrupt) { completed(false); return }
-        saving = true
-        scope.launch {
-            val oldEntries = entries
-            val ok = withContext(Dispatchers.IO + NonCancellable) {
-                val persisted = runCatching { store.write(next) }.getOrDefault(false)
-                if (persisted) {
-                    val keptIds = next.filter { it.isWidget }.map { it.widgetId }.toSet()
-                    oldEntries.filter { it.isWidget && it.widgetId !in keptIds }.forEach { host.releaseWidgetId(it.widgetId) }
-                }
-                completed(persisted)
-                persisted
-            }
-            if (ok) {
-                entries = next
-            }
-            else Toast.makeText(context, "Không lưu được bố cục. Hãy thử lại.", Toast.LENGTH_SHORT).show()
-            saving = false
-        }
-    }
+    fun save(next: List<MetroEntry>, completed: (Boolean) -> Unit = {}) = layoutModel.save(next, completed)
     fun cancelWidget() {
         widgetReady = false
         host.releaseWidgetId(pendingWidgetId)
@@ -220,14 +196,7 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int, widgetResult: I
             text = { Column {
                 Text("Khoảng cách ô")
                 Row { listOf(2, 4, 8).forEach { value ->
-                    TextButton(enabled = !saving, onClick = {
-                        saving = true
-                        scope.launch {
-                            if (withContext(Dispatchers.IO) { store.writeGap(value) }) gap = value
-                            else Toast.makeText(context, "Không lưu được cài đặt.", Toast.LENGTH_SHORT).show()
-                            saving = false
-                        }
-                    }) { Text(if (gap == value) "$value ✓" else "$value") }
+                    TextButton(enabled = !saving, onClick = { layoutModel.setGap(value) }) { Text(if (gap == value) "$value ✓" else "$value") }
                 } }
                 TextButton(onClick = {
                     runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
