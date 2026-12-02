@@ -87,7 +87,8 @@ jobs:
           cp app/build/outputs/apk/debug/*.apk preview/Metro-Home-preview.apk
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose --print-certs preview/Metro-Home-preview.apk > preview/SIGNATURE.txt
-          grep -Fq 'Signer #1 certificate SHA-256 digest: 60a885e028bf9376f7ca35d5e302c2503a839f9a51339d0c159315b7c43549ba' preview/SIGNATURE.txt
+          # Reuse the regression-tested verifier for legacy and modern apksigner output.
+          bash scripts/verify-beta-signature.sh preview/Metro-Home-preview.apk '60a885e028bf9376f7ca35d5e302c2503a839f9a51339d0c159315b7c43549ba' "$APKSIGNER"
           sha256sum preview/Metro-Home-preview.apk > preview/SHA256SUMS
           printf '%s\n' "$GITHUB_SHA" > preview/SOURCE_SHA
       - uses: actions/upload-artifact@v4
