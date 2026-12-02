@@ -45,6 +45,9 @@ class MetroLayoutViewModel @JvmOverloads constructor(application: Application, p
                     val retained = next.filter { it.isWidget }.map { it.widgetId }.toSet()
                     before.entries.filter { it.isWidget && it.widgetId !in retained }
                         .forEach { host.releaseWidgetId(it.widgetId) }
+                } else {
+                    val previousIds = before.entries.filter { it.isWidget }.map { it.widgetId }.toSet()
+                    next.filter { it.isWidget && it.widgetId !in previousIds }.forEach { host.releaseWidgetId(it.widgetId) }
                 }
                 saved
             }

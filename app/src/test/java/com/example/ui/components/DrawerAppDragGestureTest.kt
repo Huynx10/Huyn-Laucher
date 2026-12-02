@@ -253,7 +253,8 @@ class DrawerAppDragGestureTest {
         val repo = LauncherRepository(
             context, db.tileDao(), db,
             exactAppTargetAvailable = { it == app },
-            releaseWidgetBinding = {}
+            releaseWidgetBinding = {},
+            discoverLauncherApps = { listOf(app) }
         )
         repo.savePages(listOf(
             LauncherPage("page_home_1", "Home", PageType.HOME, 0),
@@ -374,7 +375,8 @@ class DrawerAppDragGestureTest {
         val repo = LauncherRepository(
             context, db.tileDao(), db,
             exactAppTargetAvailable = { it == app },
-            releaseWidgetBinding = {}
+            releaseWidgetBinding = {},
+            discoverLauncherApps = { listOf(app) }
         )
         repo.savePages(listOf(
             LauncherPage("page_home_1", "Home", PageType.HOME, 0),
@@ -478,7 +480,8 @@ class DrawerAppDragGestureTest {
         val repo = LauncherRepository(
             context, db.tileDao(), db,
             exactAppTargetAvailable = { it == app },
-            releaseWidgetBinding = {}
+            releaseWidgetBinding = {},
+            discoverLauncherApps = { listOf(app) }
         )
         repo.savePages(listOf(
             LauncherPage("page_home_1", "Home", PageType.HOME, 0),
@@ -613,7 +616,8 @@ class DrawerAppDragGestureTest {
         val repo = LauncherRepository(
             context, db.tileDao(), db,
             exactAppTargetAvailable = { it == app },
-            releaseWidgetBinding = {}
+            releaseWidgetBinding = {},
+            discoverLauncherApps = { listOf(app) }
         )
         val originalPages = listOf(
             LauncherPage("page_home_1", "Home", PageType.HOME, 0),

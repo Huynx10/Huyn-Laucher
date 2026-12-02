@@ -76,7 +76,9 @@ class LauncherRepository(
     // Test seam: failed Room writes must not release the widget host's live binding.
     private val releaseWidgetBinding: (Int) -> Unit = { id ->
         LumiaWidgetHostManager.getInstance(context).releaseWidgetId(id)
-    }
+    },
+    // Deterministic catalog source for integration tests; Android discovery remains the default.
+    private val discoverLauncherApps: (() -> List<AppItem>)? = null
 ) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("lumia_launcher_prefs", Context.MODE_PRIVATE)
@@ -1506,7 +1508,7 @@ class LauncherRepository(
         val legacyPins = pinnedTiles.asSequence()
             .filter { it.tileType == TileType.APP && it.launcherIdentityState == "LEGACY" }
             .map { it.packageName }.toSet()
-        targetResolver.discover().map { app ->
+        (discoverLauncherApps?.invoke() ?: targetResolver.discover()).map { app ->
             val custom = customCategories[app.packageName]
             val resolvedCategory = custom?.let { runCatching { AppCategory.valueOf(it) }.getOrNull() }
                 ?: AppCategory.classifyApp(app.packageName, app.label, -1, app.isSystemApp)
