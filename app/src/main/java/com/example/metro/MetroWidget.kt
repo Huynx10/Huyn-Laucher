@@ -6,6 +6,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -22,7 +23,7 @@ fun MetroWidget(entry: MetroEntry, editing: Boolean, onEdit: () -> Unit, onRebin
         val width = maxWidth.value.toInt().coerceAtLeast(1)
         val height = maxHeight.value.toInt().coerceAtLeast(1)
         when (state) {
-            is WidgetHostState.Ready -> AndroidView(
+            is WidgetHostState.Ready -> key(entry.widgetId, entry.widgetProvider) { AndroidView(
                 factory = { ctx -> manager.createHostView(ctx, entry.widgetId, state.providerInfo, width, height) },
                 update = { view ->
                     view.isEditOverlayActive = editing
@@ -30,6 +31,7 @@ fun MetroWidget(entry: MetroEntry, editing: Boolean, onEdit: () -> Unit, onRebin
                     manager.updateWidgetSizeOptionsIfChanged(entry.widgetId, width, height)
                 }, modifier = Modifier.fillMaxSize()
             )
+            }
             is WidgetHostState.NeedsRebind -> TextButton(onClick = onRebind, enabled = !editing) { Text("Kết nối lại ${entry.widgetLabel}") }
             is WidgetHostState.ProviderMissing -> Text("${entry.widgetLabel}: ứng dụng không còn khả dụng")
         }

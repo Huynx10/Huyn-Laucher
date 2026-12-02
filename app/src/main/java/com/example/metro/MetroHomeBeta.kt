@@ -48,7 +48,6 @@ fun MetroHomeBeta(
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (editing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onOpenDrawer, enabled = !busy) { Text("Thêm ứng dụng") }
-                    TextButton(onClick = onSettings) { Text("Cài đặt") }
             TextButton(onClick = onSettings) { Text("Cài đặt") }
             TextButton(onClick = onDone) { Text("Xong") }
         }

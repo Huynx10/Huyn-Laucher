@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "main", "master", "develop", "beta/**" ]
 
+concurrency:
+  group: metro-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -87,4 +91,15 @@ jobs:
         with:
           name: metro-home-preview-${{ github.sha }}
           path: preview/
+          retention-days: 14
+
+      - name: Retain test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metro-test-evidence-${{ github.sha }}
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
           retention-days: 14

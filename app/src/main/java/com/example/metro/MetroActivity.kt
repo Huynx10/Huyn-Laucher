@@ -33,18 +33,25 @@ import com.example.ui.components.AppDrawer
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.LauncherViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Standalone app entry. Classic's activity remains source-only, not an exported Home. */
 class MetroActivity : ComponentActivity() {
     private val model: LauncherViewModel by viewModels { LauncherViewModel.Factory }
+    private var widgetResult by mutableStateOf<Int?>(null)
+    @Deprecated("Platform AppWidgetHost result bridge")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 8201) widgetResult = resultCode
+    }
     private var homeRequest by mutableIntStateOf(0)
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); homeRequest++ }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, homeRequest) } }
+        setContent { MyApplicationTheme(darkTheme = true) { MetroApp(model, homeRequest, widgetResult) { widgetResult = null } } }
     }
     override fun onStart() { super.onStart(); LumiaWidgetHostManager.getInstance(this).startListening() }
     override fun onStop() { LumiaWidgetHostManager.getInstance(this).stopListening(); super.onStop() }
@@ -52,7 +59,7 @@ class MetroActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
+private fun MetroApp(model: LauncherViewModel, homeRequest: Int, widgetResult: Int?, consumeWidgetResult: () -> Unit) {
     val context = LocalContext.current
     val apps by model.apps.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -61,6 +68,7 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
     val availableWidthDp = LocalConfiguration.current.screenWidthDp - 24
     var pendingWidgetId by rememberSaveable { mutableIntStateOf(-1) }
     var pendingProvider by rememberSaveable { mutableStateOf("") }
+    var widgetReady by rememberSaveable { mutableStateOf(false) }
     var replacingKey by rememberSaveable { mutableStateOf<String?>(null) }
     val store = remember { MetroLayoutStore(context) }
     val scope = rememberCoroutineScope()
@@ -85,23 +93,34 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
         if (!loaded || saving || corrupt) { completed(false); return }
         saving = true
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { store.write(next) }.getOrDefault(false) }
+            val oldEntries = entries
+            val ok = withContext(Dispatchers.IO + NonCancellable) {
+                val persisted = runCatching { store.write(next) }.getOrDefault(false)
+                if (persisted) {
+                    val keptIds = next.filter { it.isWidget }.map { it.widgetId }.toSet()
+                    oldEntries.filter { it.isWidget && it.widgetId !in keptIds }.forEach { host.releaseWidgetId(it.widgetId) }
+                }
+                completed(persisted)
+                persisted
+            }
             if (ok) {
-                val keptIds = next.filter { it.isWidget }.map { it.widgetId }.toSet()
-                entries.filter { it.isWidget && it.widgetId !in keptIds }.forEach { host.releaseWidgetId(it.widgetId) }
                 entries = next
             }
             else Toast.makeText(context, "Không lưu được bố cục. Hãy thử lại.", Toast.LENGTH_SHORT).show()
             saving = false
-            completed(ok)
         }
     }
     fun cancelWidget() {
+        widgetReady = false
         host.releaseWidgetId(pendingWidgetId)
         pendingWidgetId = -1; pendingProvider = ""; replacingKey = null
     }
     fun finishWidget() {
+        if (!loaded || saving) return
         val id = pendingWidgetId
+        if (entries.any { it.widgetId == id && it.isWidget }) {
+            pendingWidgetId = -1; pendingProvider = ""; replacingKey = null; widgetReady = false; return
+        }
         val provider = host.findProviderItem(pendingProvider)
         if (id <= 0 || provider == null || host.appWidgetManager.getAppWidgetInfo(id)?.provider?.flattenToString() != pendingProvider) {
             cancelWidget(); return
@@ -109,18 +128,28 @@ private fun MetroApp(model: LauncherViewModel, homeRequest: Int) {
         val entry = MetroEntry(replacingKey ?: "widget:$id", MetroSize.WIDE, id, provider.providerComponent,
             provider.label, provider.minWidthDp, provider.minHeightDp)
         val next = if (replacingKey == null) entries + entry else entries.map { if (it.appKey == replacingKey) entry else it }
-        pendingWidgetId = -1; pendingProvider = ""; replacingKey = null
-        save(next) { ok -> if (!ok) host.releaseWidgetId(id) else drawer = false }
+        widgetReady = false
+        save(next) { ok ->
+            if (!ok) host.releaseWidgetId(id)
+            pendingWidgetId = -1; pendingProvider = ""; replacingKey = null
+            if (ok) drawer = false
+        }
     }
-    val configuration = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) finishWidget() else cancelWidget()
+    LaunchedEffect(widgetResult) {
+        if (widgetResult != null) {
+            if (widgetResult == Activity.RESULT_OK) widgetReady = true else cancelWidget()
+            consumeWidgetResult()
+        }
+    }
+    LaunchedEffect(loaded, saving, widgetReady) {
+        if (loaded && !saving && widgetReady) finishWidget()
     }
     fun configureOrFinish() {
         val component = host.getConfigureComponent(pendingWidgetId, pendingProvider)
-        if (component == null) finishWidget()
-        else runCatching { configuration.launch(Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-            .setComponent(component).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)) }
-            .onFailure { cancelWidget(); Toast.makeText(context, "Không mở được cấu hình widget.", Toast.LENGTH_SHORT).show() }
+        if (component == null) widgetReady = true
+        else runCatching {
+            host.appWidgetHost.startAppWidgetConfigureActivityForResult(context as Activity, pendingWidgetId, 0, 8201, null)
+        }.onFailure { cancelWidget(); Toast.makeText(context, "Không mở được cấu hình widget.", Toast.LENGTH_SHORT).show() }
     }
     val binding = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) configureOrFinish() else cancelWidget()
