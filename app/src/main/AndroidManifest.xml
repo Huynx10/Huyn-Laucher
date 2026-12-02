@@ -30,7 +30,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
         <activity
-            android:name=".MainActivity"
+            android:name=".metro.MetroActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:clearTaskOnLaunch="false"

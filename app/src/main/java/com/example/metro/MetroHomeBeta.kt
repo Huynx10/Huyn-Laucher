@@ -1,127 +1,118 @@
 package com.example.metro
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AppItem
+import com.example.ui.components.rememberAppIcon
 
-/**
- * Isolated Metro Home beta surface. No changes to Classic Home, Drawer or persistence.
- * Integration must pass real app-launch callbacks and the existing drawer opener.
- */
-data class MetroTile(
-    val id: String,
-    val label: String,
-    val size: MetroTileSize = MetroTileSize.SMALL,
-    val color: Color = Color(0xFF0078D7)
-)
-
-enum class MetroTileSize { SMALL, MEDIUM, WIDE }
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MetroHomeBeta(
-    tiles: List<MetroTile>,
-    onOpenTile: (MetroTile) -> Unit,
-    onOpenExistingDrawer: () -> Unit,
-    modifier: Modifier = Modifier
+    entries: List<MetroEntry>, apps: List<AppItem>, editing: Boolean, busy: Boolean,
+    gap: Dp, onEdit: () -> Unit, onDone: () -> Unit, onOpenDrawer: () -> Unit,
+    onSettings: () -> Unit, onOpenApp: (AppItem) -> Unit, onChange: (List<MetroEntry>) -> Unit
 ) {
-    var horizontalDrag by remember { mutableFloatStateOf(0f) }
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF101010))
-            .pointerInput(onOpenExistingDrawer) {
-                detectHorizontalDragGestures(
-                    onDragStart = { horizontalDrag = 0f },
-                    onHorizontalDrag = { change, amount ->
-                        horizontalDrag += amount
-                        if (amount < 0f) change.consume()
-                    },
-                    onDragEnd = {
-                        if (horizontalDrag < -90f) onOpenExistingDrawer()
-                        horizontalDrag = 0f
-                    },
-                    onDragCancel = { horizontalDrag = 0f }
-                )
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text("Start", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Light)
-        Spacer(Modifier.height(12.dp))
-        // Pair adjacent small tiles in a tight two-column Metro grid.
-        // Medium tiles occupy one column; wide tiles occupy both columns.
-        var index = 0
-        while (index < tiles.size) {
-            val tile = tiles[index]
-            if (tile.size == MetroTileSize.WIDE) {
-                MetroTileCell(tile, onOpenTile, Modifier.fillMaxWidth().height(156.dp))
-                index++
-            } else {
-                val next = tiles.getOrNull(index + 1)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    MetroTileCell(
-                        tile,
-                        onOpenTile,
-                        Modifier.weight(1f).height(if (tile.size == MetroTileSize.SMALL) 76.dp else 156.dp)
-                    )
-                    if (next != null && next.size != MetroTileSize.WIDE) {
-                        MetroTileCell(
-                            next,
-                            onOpenTile,
-                            Modifier.weight(1f).height(if (next.size == MetroTileSize.SMALL) 76.dp else 156.dp)
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
+    val placements = remember(entries) { packMetroTiles(entries) }
+    val appMap = remember(apps) { apps.associateBy { it.drawerKey } }
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val threshold = with(density) { 64.dp.toPx() }
+    val latestChange by rememberUpdatedState(onChange)
+    var selected by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        if (editing) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onOpenDrawer, enabled = !busy) { Text("Thêm ứng dụng") }
+            TextButton(onClick = onSettings) { Text("Cài đặt") }
+            TextButton(onClick = onDone) { Text("Xong") }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
+            .pointerInput(editing) {
+                if (!editing) {
+                    var distance = 0f
+                    detectHorizontalDragGestures(onDragStart = { distance = 0f },
+                        onHorizontalDrag = { change, amount -> distance += amount; change.consume() },
+                        onDragEnd = { if (distance < -threshold) onOpenDrawer() },
+                        onDragCancel = { distance = 0f })
                 }
-                index += if (next != null && next.size != MetroTileSize.WIDE) 2 else 1
+            }.verticalScroll(scroll)) {
+            val unit = (maxWidth - gap * 3) / 4
+            val pitch = unit + gap
+            val rowCount = placements.maxOfOrNull { it.row + it.entry.size.rows } ?: 0
+            Box(Modifier.fillMaxWidth().height((pitch * rowCount).coerceAtLeast(240.dp))) {
+                if (entries.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Ghim ứng dụng để bắt đầu", color = Color.White)
+                    TextButton(onClick = onOpenDrawer, enabled = !busy) { Text("Thêm ứng dụng") }
+                }
+                placements.forEach { placement -> key(placement.entry.appKey) {
+                    val entry = placement.entry
+                    val app = appMap[entry.appKey]
+                    val icon = app?.let { rememberAppIcon(it) }
+                    var drag by remember { mutableStateOf(Offset.Zero) }
+                    val pitchPx = with(density) { pitch.toPx() }
+                    Box(Modifier.offset(pitch * placement.column, pitch * placement.row)
+                        .size(unit * entry.size.columns + gap * (entry.size.columns - 1), unit * entry.size.rows + gap * (entry.size.rows - 1))
+                        .background(Color(0xFF0078D7))
+                        .then(if (editing && selected == entry.appKey) Modifier.border(2.dp, Color.White) else Modifier)
+                        .semantics { customActions = listOf(CustomAccessibilityAction("Chỉnh sửa ô") {
+                            selected = entry.appKey; onEdit(); true
+                        }) }
+                        .combinedClickable(onClick = {
+                            if (editing) selected = entry.appKey else app?.let(onOpenApp)
+                        }, onLongClick = { selected = entry.appKey; onEdit() })
+                        .pointerInput(entry.appKey, entries, editing, busy) {
+                            if (editing && !busy) detectDragGesturesAfterLongPress(
+                                onDragStart = { drag = Offset.Zero; selected = entry.appKey },
+                                onDrag = { change, delta -> change.consume(); drag += delta },
+                                onDragCancel = { drag = Offset.Zero },
+                                onDragEnd = {
+                                    val x = placement.column + entry.size.columns / 2f + drag.x / pitchPx
+                                    val y = placement.row + entry.size.rows / 2f + drag.y / pitchPx
+                                    val target = placements.firstOrNull { p ->
+                                        x >= p.column && x < p.column + p.entry.size.columns &&
+                                            y >= p.row && y < p.row + p.entry.size.rows
+                                    }
+                                    if (target != null) latestChange(reorderMetroTiles(entries, entry.appKey, target.entry.appKey))
+                                    drag = Offset.Zero
+                                })
+                        }) {
+                        icon?.let { Image(it, null, Modifier.size(if (entry.size == MetroSize.SMALL) 32.dp else 48.dp).align(Alignment.Center)) }
+                        if (entry.size != MetroSize.SMALL || icon == null) Text(app?.label ?: "Ứng dụng không khả dụng",
+                            Modifier.align(Alignment.BottomStart).padding(8.dp), color = Color.White, fontSize = 13.sp, maxLines = 2)
+                        if (editing && selected == entry.appKey) TextButton(
+                            modifier = Modifier.align(Alignment.TopEnd), enabled = !busy,
+                            onClick = { onChange(entries.filterNot { it.appKey == entry.appKey }); selected = null }
+                        ) { Text("×", color = Color.White, fontSize = 24.sp) }
+                    }
+                } }
             }
         }
-    }
-}
-
-@Composable
-private fun MetroTileCell(
-    tile: MetroTile,
-    onOpenTile: (MetroTile) -> Unit,
-    modifier: Modifier
-) {
-    Box(
-        modifier = modifier
-            .background(tile.color)
-            .clickable { onOpenTile(tile) }
-            .padding(12.dp),
-        contentAlignment = Alignment.BottomStart
-    ) {
-        Text(tile.label, color = Color.White, fontSize = 15.sp)
+        if (editing && selected != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            MetroSize.entries.forEach { size -> TextButton(enabled = !busy, onClick = {
+                onChange(entries.map { if (it.appKey == selected) it.copy(size = size) else it })
+            }) { Text(when (size) { MetroSize.SMALL -> "Nhỏ"; MetroSize.MEDIUM -> "Vừa"; MetroSize.WIDE -> "Rộng" }) } }
+        }
+        if (!editing) TextButton(onClick = onOpenDrawer, modifier = Modifier.align(Alignment.End)) { Text("Ứng dụng →") }
     }
 }

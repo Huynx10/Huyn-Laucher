@@ -14,7 +14,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.lumialauncher.wp10m"
+    applicationId = "com.huyn.metrohome"
     minSdk = 24
     targetSdk = 36
     // CI beta releases override these without changing AI Studio/local defaults.
@@ -59,8 +59,8 @@ android {
       // Isolated test package: the prior debug APK uses an unrelated temporary key.
       // Internal identity-only P1-B slice; frozen Trial7 remains at dea5383b.
       // No APK artifact is uploaded or handed off for this unreviewed code slice.
-      applicationIdSuffix = ".p1b1"
-      versionNameSuffix = "-p1b1-internal"
+      applicationIdSuffix = ".preview"
+      versionNameSuffix = "-metro-preview"
     }
   }
   compileOptions {

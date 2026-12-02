@@ -1,0 +1,38 @@
+package com.example.metro
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** App-private storage, independent of Classic Room rows and settings snapshots. */
+class MetroLayoutStore(context: Context) {
+    private val preferences = context.getSharedPreferences("metro_home_v1", Context.MODE_PRIVATE)
+
+    // Null means never initialized or invalid, while [] is an intentional empty Home.
+    fun read(): List<MetroEntry>? {
+        val raw = preferences.getString("tiles", null) ?: return null
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { index ->
+                val item = array.getJSONObject(index)
+                val key = item.getString("appKey")
+                require(key.isNotBlank())
+                MetroEntry(key, MetroSize.valueOf(item.getString("size")))
+            }.distinctBy { it.appKey }
+        } catch (_: Exception) {
+            // Keep damaged input for recovery; callers must not silently overwrite it.
+            null
+        }
+    }
+
+    fun hasStoredLayout(): Boolean = preferences.contains("tiles")
+
+    /** Run on IO dispatcher; publish UI state only after durable success. */
+    fun write(entries: List<MetroEntry>): Boolean {
+        require(entries.all { it.appKey.isNotBlank() })
+        require(entries.map { it.appKey }.distinct().size == entries.size)
+        val array = JSONArray()
+        entries.forEach { array.put(JSONObject().put("appKey", it.appKey).put("size", it.size.name)) }
+        return preferences.edit().putString("tiles", array.toString()).commit()
+    }
+}
