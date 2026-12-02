@@ -107,7 +107,7 @@ fun MetroHomeBeta(
                         if (entry.size != MetroSize.SMALL || icon == null) Text(app?.label ?: "Ứng dụng không khả dụng",
                             Modifier.align(Alignment.BottomStart).padding(8.dp), color = Color.White, fontSize = 13.sp, maxLines = 2)
                         if (editing && selected == entry.appKey) TextButton(
-                            modifier = Modifier.align(Alignment.TopEnd), enabled = !busy,
+                            modifier = Modifier.align(Alignment.TopEnd).semantics { contentDescription = "Bỏ ghim ${app?.label ?: "ứng dụng"}" }, enabled = !busy,
                             onClick = { onChange(entries.filterNot { it.appKey == entry.appKey }); selected = null }
                         ) { Text("×", color = Color.White, fontSize = 24.sp) }
                     }
