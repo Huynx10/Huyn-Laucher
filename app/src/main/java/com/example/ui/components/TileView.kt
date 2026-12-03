@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -56,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppItem
@@ -416,22 +422,37 @@ fun TileView(
                                     )
                                 }
                                 .testTag("tile_resize_corner_${corner.name.lowercase()}_${tile.id}"),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = alignment
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.Black.copy(alpha = 0.78f))
-                                    .border(1.5.dp, Color.White, RoundedCornerShape(3.dp))
-                            )
+                            // The visible grip follows the selected frame; its larger,
+                            // unchanged pointer target stays separate from the artwork.
+                            Canvas(Modifier.size(minOf(18.dp, cornerHitSize))) {
+                                val inset = minOf(3.dp.toPx(), size.minDimension / 4f)
+                                val atStart = corner == ResizeCorner.TOP_START ||
+                                    corner == ResizeCorner.BOTTOM_START
+                                val atLeft = atStart == (layoutDirection == LayoutDirection.Ltr)
+                                val atTop = corner == ResizeCorner.TOP_START ||
+                                    corner == ResizeCorner.TOP_END
+                                val x = if (atLeft) inset else size.width - inset
+                                val y = if (atTop) inset else size.height - inset
+                                val arm = (size.minDimension - 2 * inset).coerceAtLeast(0f)
+                                val grip = Path().apply {
+                                    moveTo(x, y + if (atTop) arm else -arm)
+                                    lineTo(x, y)
+                                    lineTo(x + if (atLeft) arm else -arm, y)
+                                }
+                                drawPath(grip, Color.Black.copy(alpha = 0.8f),
+                                    style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                drawPath(grip, if (isResizingActive) Color(0xFF9DD3FF) else Color.White,
+                                    style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            }
                         }
                     }
                 }
 
-                if (tile.size != TileSize.SMALL) {
+                if (tile.size != TileSize.SMALL && (isResizingActive || !tileSupportsCornerResize(tile))) {
                     Text(
-                        text = if (tileSupportsCornerResize(tile)) "${tile.customSpanX.takeIf { it > 0 } ?: tile.size.spanX}×${tile.effectiveSpanY()} • Kéo góc để đổi cỡ" else "Tiện ích không hỗ trợ đổi kích thước",
+                        text = if (tileSupportsCornerResize(tile)) "${tile.customSpanX.takeIf { it > 0 } ?: tile.size.spanX}×${tile.effectiveSpanY()}" else "Tiện ích không hỗ trợ đổi kích thước",
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
