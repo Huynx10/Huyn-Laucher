@@ -1381,6 +1381,24 @@ class DataSafetyRegressionTest {
     }
 
     // F3 test-first contract: one target row changes; widget identity and neighbors survive.
+    @Test fun lockedHomeRejectsLateCornerResizeWithoutChangingAnyTile() = runBlocking {
+        val target = TileEntity("late_resize", "Widget", tileType = TileType.WIDGET,
+            appWidgetId = 1939, widgetProvider = "example/.Clock",
+            gridX = 1, gridY = 1, customSpanX = 2, customSpanY = 2)
+        val neighbor = TileEntity("neighbor", "App", gridX = 3, gridY = 1)
+        db.tileDao().insertAll(listOf(target, neighbor))
+        repo.saveSettings(repo.loadSettings().copy(lockHomeLayout = true))
+        assertTrue(repo.loadSettings().lockHomeLayout)
+        assertFalse(repo.resizeTileToRect(target.id, 0, 1, 3, 2, 4))
+        assertEquals(setOf(target, neighbor), db.tileDao().getAllTiles().toSet())
+
+        repo.saveSettings(repo.loadSettings().copy(lockHomeLayout = false))
+        assertTrue(repo.resizeTileToRect(target.id, 0, 1, 3, 2, 4))
+        val after = db.tileDao().getAllTiles().associateBy { it.id }
+        assertEquals(target.copy(gridX = 0, customSpanX = 3), after[target.id])
+        assertEquals(neighbor, after[neighbor.id])
+    }
+
     @Test fun cornerResizePersistsOriginAndSpanWithoutDisplacingWidgetNeighbors() = runBlocking {
         val target = TileEntity("f3_target", "Clock", tileType = TileType.WIDGET,
             appWidgetId = 831, widgetProvider = "example/.Clock",

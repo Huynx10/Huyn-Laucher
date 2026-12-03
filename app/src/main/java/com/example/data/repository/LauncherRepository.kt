@@ -540,6 +540,9 @@ class LauncherRepository(
         tileId: String, x: Int, y: Int, spanX: Int, spanY: Int, requestedColumns: Int = 0
     ): Boolean = withContext(Dispatchers.IO) {
         database.withTransaction {
+            // Recheck the persisted lock at the write boundary: the UI gesture
+            // may have completed just before the user locked the Home layout.
+            if (loadSettings().lockHomeLayout) return@withTransaction false
             val tiles = tileDao.getAllTiles()
             val target = tiles.firstOrNull { it.id == tileId } ?: return@withTransaction false
             // An immovable provider remains non-resizable even if a UI drag is stale
