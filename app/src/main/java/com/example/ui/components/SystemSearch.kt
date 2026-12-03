@@ -20,11 +20,13 @@ internal fun finderSearchIntent(query: String): Intent =
 /** Only launch an activity that Finder actually exports for the requested public intent. */
 private fun startExportedFinderActivity(context: Context, intent: Intent): Boolean {
     val activity = try {
-        context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+        // MAIN/LAUNCHER entries need not declare CATEGORY_DEFAULT.
+        val flags = if (intent.action == Intent.ACTION_MAIN) 0 else PackageManager.MATCH_DEFAULT_ONLY
+        context.packageManager.resolveActivity(intent, flags)?.activityInfo
     } catch (_: SecurityException) {
         null
     }
-    if (activity?.exported != true || activity.packageName != SAMSUNG_FINDER_PACKAGE) return false
+    if (activity?.exported != true || !activity.enabled || activity.packageName != SAMSUNG_FINDER_PACKAGE) return false
 
     return try {
         context.startActivity(Intent(intent).setComponent(ComponentName(activity.packageName, activity.name)))

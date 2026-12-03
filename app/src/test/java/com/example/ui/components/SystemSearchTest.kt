@@ -96,6 +96,23 @@ class SystemSearchTest {
     }
 
     @Test
+    fun launcherEntryWithoutDefaultCategoryCanOpenFinder() {
+        val application = RuntimeEnvironment.getApplication()
+        val component = ComponentName(SAMSUNG_FINDER_PACKAGE, "$SAMSUNG_FINDER_PACKAGE.LauncherOnly")
+        val pm = shadowOf(application.packageManager)
+        pm.addPackage(SAMSUNG_FINDER_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+        }
+        pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        })
+        assertTrue(launchSamsungFinder(application))
+        assertEquals(component, shadowOf(application).nextStartedActivity.component)
+    }
+
+    @Test
     fun finderSearchTargetsSamsungPackageInsteadOfWebProvider() {
         val intent = finderSearchIntent("Máy ảnh")
 
@@ -120,6 +137,7 @@ class SystemSearchTest {
                 packageName = SAMSUNG_FINDER_PACKAGE
                 name = "$SAMSUNG_FINDER_PACKAGE.SearchActivity"
                 this.exported = exported
+                enabled = true
             }
         }
 }
