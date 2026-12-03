@@ -101,6 +101,7 @@ internal fun LauncherSettings.mergeAdvancedEdits(
     tileCornerRadiusDp = if (edited.tileCornerRadiusDp != baseline.tileCornerRadiusDp) edited.tileCornerRadiusDp else tileCornerRadiusDp,
     tileSpacingDp = if (edited.tileSpacingDp != baseline.tileSpacingDp) edited.tileSpacingDp else tileSpacingDp,
     useRealAppIcons = if (edited.useRealAppIcons != baseline.useRealAppIcons) edited.useRealAppIcons else useRealAppIcons,
+    defaultTileIconPosition = if (edited.defaultTileIconPosition != baseline.defaultTileIconPosition) edited.defaultTileIconPosition else defaultTileIconPosition,
     miuiGlassBorder = if (edited.miuiGlassBorder != baseline.miuiGlassBorder) edited.miuiGlassBorder else miuiGlassBorder,
     pageTransitionEffect = if (edited.pageTransitionEffect != baseline.pageTransitionEffect) edited.pageTransitionEffect else pageTransitionEffect,
     doubleTapToGlance = if (edited.doubleTapToGlance != baseline.doubleTapToGlance) edited.doubleTapToGlance else doubleTapToGlance,

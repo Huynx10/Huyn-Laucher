@@ -48,6 +48,17 @@ enum class TileSize(val spanX: Int, val spanY: Int) {
     }
 }
 
+// ORIGINAL retains the size-specific legacy layout. Null per-tile override inherits Home settings.
+enum class TileIconPosition {
+    ORIGINAL, TOP_START, TOP_CENTER, TOP_END, CENTER_START, CENTER, CENTER_END,
+    BOTTOM_START, BOTTOM_CENTER, BOTTOM_END;
+
+    companion object {
+        fun fromStored(value: String?): TileIconPosition? =
+            entries.firstOrNull { it.name == value }
+    }
+}
+
 enum class TileType {
     APP,
     WIDGET,
@@ -136,6 +147,9 @@ data class SmartFolderConfig(
                         put("colorOverrideHex", tile.colorOverrideHex ?: org.json.JSONObject.NULL)
                         put("notificationCount", tile.notificationCount)
                         put("isLiveEnabled", tile.isLiveEnabled)
+                        tile.iconPositionOverride?.let { put("iconPositionOverride", it) }
+                        tile.showTileBackgroundOverride?.let { put("showTileBackgroundOverride", it) }
+                        tile.showTileBorderOverride?.let { put("showTileBorderOverride", it) }
                     })
                 }
             }
@@ -208,7 +222,11 @@ data class SmartFolderConfig(
                                         else source.optString("colorOverrideHex"),
                                     customIconName = itemObj.optString("customIconName", ""),
                                     notificationCount = source.optInt("notificationCount", 0),
-                                    isLiveEnabled = source.optBoolean("isLiveEnabled", true)
+                                    isLiveEnabled = source.optBoolean("isLiveEnabled", true),
+                                    iconPositionOverride = TileIconPosition.fromStored(
+                                        source.opt("iconPositionOverride") as? String)?.name,
+                                    showTileBackgroundOverride = source.opt("showTileBackgroundOverride") as? Boolean,
+                                    showTileBorderOverride = source.opt("showTileBorderOverride") as? Boolean
                                 )
                             }
                             itemsList.add(
@@ -470,8 +488,14 @@ data class TileEntity(
     val customSpanY: Int = 0,
     val launcherComponent: String? = null,
     val launcherUserSerial: Long? = null,
-    @ColumnInfo(defaultValue = "'LEGACY'") val launcherIdentityState: String = "LEGACY"
+    @ColumnInfo(defaultValue = "'LEGACY'") val launcherIdentityState: String = "LEGACY",
+    val iconPositionOverride: String? = null,
+    val showTileBackgroundOverride: Boolean? = null,
+    val showTileBorderOverride: Boolean? = null
 ) {
+    fun resolvedIconPosition(settings: LauncherSettings): TileIconPosition =
+        TileIconPosition.fromStored(iconPositionOverride) ?: settings.defaultTileIconPosition
+
     fun effectiveSpanX(totalCols: Int): Int =
         (customSpanX.takeIf { it > 0 } ?: size.spanX).coerceIn(1, totalCols)
 
@@ -837,7 +861,8 @@ data class LauncherSettings(
     val allAppsGroupByCategory: Boolean = false,
     val customAppCategories: Map<String, String> = emptyMap(),
     val appDrawerFolders: List<AppFolder> = emptyList(),
-    val appDrawerCustomOrder: List<String> = emptyList()
+    val appDrawerCustomOrder: List<String> = emptyList(),
+    val defaultTileIconPosition: TileIconPosition = TileIconPosition.ORIGINAL
 ) {
     fun isBatterySaverActive(telemetry: SystemTelemetry): Boolean {
         return when (batterySaverMode) {

@@ -793,7 +793,7 @@ class DataSafetyRegressionTest {
             old.version = 2
         }
         val migrated = Room.databaseBuilder(context, LumiaDatabase::class.java, name)
-            .addMigrations(LumiaDatabase.MIGRATION_2_4, LumiaDatabase.MIGRATION_4_5, LumiaDatabase.MIGRATION_5_6)
+            .addMigrations(LumiaDatabase.MIGRATION_2_4, LumiaDatabase.MIGRATION_4_5, LumiaDatabase.MIGRATION_5_6, LumiaDatabase.MIGRATION_6_7)
             .allowMainThreadQueries().build()
         try {
             val tile = migrated.tileDao().getAllTiles().single()
@@ -855,6 +855,49 @@ class DataSafetyRegressionTest {
         assertEquals(3, restored.getValue(first.id).customSpanX)
         assertEquals(2, restored.getValue(first.id).customSpanY)
         assertEquals(widget, restored.getValue(widget.id))
+    }
+
+    @Test fun tileAppearanceOverridesPersistAndSurviveBackupRestore() = runBlocking {
+        repo.ensureDefaultTiles()
+        db.tileDao().clearAll()
+        val tile = TileEntity("appearance", "Photo", tileType = TileType.WIDGET,
+            widgetProvider = "example/.Gallery", appWidgetId = 321, gridX = 0, gridY = 0)
+        val other = TileEntity("other", "App", gridX = 2, gridY = 2)
+        db.tileDao().insertAll(listOf(tile, other))
+        repo.saveSettings(repo.loadSettings().copy(defaultTileIconPosition = TileIconPosition.TOP_END))
+        repo.updateTileAppearanceOverrides(tile.id, TileIconPosition.BOTTOM_CENTER, false, true)
+        val saved = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertEquals(tile.copy(iconPositionOverride = "BOTTOM_CENTER",
+            showTileBackgroundOverride = false, showTileBorderOverride = true), saved)
+        assertEquals(TileIconPosition.TOP_END, other.resolvedIconPosition(repo.loadSettings()))
+        assertEquals(TileIconPosition.BOTTOM_CENTER, saved.resolvedIconPosition(repo.loadSettings()))
+        val backup = repo.exportBackupJson()
+        repo.saveSettings(repo.loadSettings().copy(defaultTileIconPosition = TileIconPosition.CENTER))
+        assertTrue(repo.restoreFromJson(backup))
+        assertEquals(TileIconPosition.TOP_END, repo.loadSettings().defaultTileIconPosition)
+        val restored = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertEquals("BOTTOM_CENTER", restored.iconPositionOverride)
+        assertEquals(false, restored.showTileBackgroundOverride)
+        assertEquals(true, restored.showTileBorderOverride)
+        assertEquals(-1, restored.appWidgetId) // Explicit provider rebind on backup restore.
+        repo.updateTileAppearanceOverrides(tile.id, null, null, null)
+        val inherited = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertNull(inherited.iconPositionOverride)
+        assertNull(inherited.showTileBackgroundOverride)
+        assertNull(inherited.showTileBorderOverride)
+        assertEquals(TileIconPosition.TOP_END, inherited.resolvedIconPosition(repo.loadSettings()))
+    }
+
+    @Test fun tileAppearanceSurvivesFolderSnapshotAndUngroup() = runBlocking {
+        val original = TileEntity("customized", "App", packageName = "example.app",
+            gridX = 0, gridY = 0, iconPositionOverride = "BOTTOM_END",
+            showTileBackgroundOverride = false, showTileBorderOverride = false)
+        val other = TileEntity("other", "Other", packageName = "example.other",
+            gridX = 2, gridY = 0)
+        db.tileDao().insertAll(listOf(original, other))
+        val folder = requireNotNull(repo.groupHomeTilesManually(original.id, other.id))
+        repo.ungroupSmartFolderToTiles(folder.id)
+        assertEquals(original, db.tileDao().getAllTiles().single { it.id == original.id })
     }
 
     @Test fun eightColumnTileWidthSurvivesFolderSnapshotAndUngroup() = runBlocking {

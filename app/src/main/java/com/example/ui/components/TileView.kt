@@ -250,12 +250,14 @@ fun TileView(
                 rotationZ = wiggleAngle
             }
             .clip(cornerShape)
-            .background(tileBackgroundBrush)
+            .then(if (tile.showTileBackgroundOverride != false) Modifier.background(tileBackgroundBrush) else Modifier)
             .then(
                 when {
                     isResizingActive -> Modifier.border(2.5.dp, Color(0xFF3AA0FF), cornerShape)
                     isTileSelected -> Modifier.border(2.dp, Color.White, cornerShape)
                     isHomeEditMode -> Modifier.border(0.9.dp, Color.White.copy(alpha = 0.32f), cornerShape)
+                    tile.showTileBorderOverride == false -> Modifier
+                    tile.showTileBorderOverride == true -> Modifier.border(0.9.dp, revealBorderBrush, cornerShape)
                     settings.wp10RevealBorder && isHighlyTransparent ->
                         Modifier.border(0.9.dp, revealBorderBrush, cornerShape)
                     settings.miuiGlassBorder ->
@@ -272,7 +274,7 @@ fun TileView(
                 }
             )
     ) {
-        if (settings.wp10TileStyle == Wp10TileStyle.FLUENT_ACRYLIC && !isTileSelected && !isBatterySaverActive) {
+        if (tile.showTileBackgroundOverride != false && settings.wp10TileStyle == Wp10TileStyle.FLUENT_ACRYLIC && !isTileSelected && !isBatterySaverActive) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

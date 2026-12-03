@@ -43,6 +43,7 @@ import com.example.data.model.SmartFolderItem
 import com.example.data.model.SmartFolderLayoutMode
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TileEntity
+import com.example.data.model.TileIconPosition
 import com.example.data.model.TileSize
 import com.example.data.model.TileType
 import com.example.data.model.WidgetProviderItem
@@ -736,6 +737,20 @@ class LauncherRepository(
                 isLiveEnabled = isLiveEnabled
             )
         )
+    }
+
+    /** Atomic appearance-only update; never replaces widget bindings, grid spans or app identity. */
+    suspend fun updateTileAppearanceOverrides(
+        tileId: String, iconPosition: TileIconPosition?, showBackground: Boolean?, showBorder: Boolean?
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val target = tileDao.getAllTiles().firstOrNull { it.id == tileId } ?: return@withTransaction
+            tileDao.update(target.copy(
+                iconPositionOverride = iconPosition?.name,
+                showTileBackgroundOverride = showBackground,
+                showTileBorderOverride = showBorder
+            ))
+        }
     }
 
     /**
@@ -1984,6 +1999,8 @@ class LauncherRepository(
             isDarkTheme = readHomeBoolean("is_dark_theme", true),
             wp10TileStyle = try { Wp10TileStyle.valueOf(wp10StyleStr) } catch (_: Exception) { Wp10TileStyle.TINTED_TRANSLUCENT },
             tileOpacity = loadTileOpacity(),
+            defaultTileIconPosition = TileIconPosition.fromStored(
+                readHomeString("default_tile_icon_position", "ORIGINAL")) ?: TileIconPosition.ORIGINAL,
             wp10RevealBorder = readHomeBoolean("wp10_reveal_border", true),
             showMoreTiles = readHomeBoolean("show_more_tiles", false),
             tileCornerRadiusDp = readHomeInt("tile_corner_radius", 2),
@@ -2044,6 +2061,7 @@ class LauncherRepository(
             .putInt("dynamic_swatch_index", settings.dynamicSwatchIndex.coerceIn(0, 3))
             .putBoolean("is_dark_theme", settings.isDarkTheme)
             .putString("wp10_tile_style", settings.wp10TileStyle.name)
+            .putString("default_tile_icon_position", settings.defaultTileIconPosition.name)
             .putFloat("tile_opacity", settings.tileOpacity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.45f)
             .putBoolean("wp10_reveal_border", settings.wp10RevealBorder)
             .putBoolean("show_more_tiles", settings.showMoreTiles)
@@ -2106,6 +2124,7 @@ class LauncherRepository(
             put("dynamicSwatchIndex", settings.dynamicSwatchIndex)
             put("isDarkTheme", settings.isDarkTheme)
             put("wp10TileStyle", settings.wp10TileStyle.name)
+            put("defaultTileIconPosition", settings.defaultTileIconPosition.name)
             put("tileOpacity", settings.tileOpacity.toDouble())
             put("wp10RevealBorder", settings.wp10RevealBorder)
             put("showMoreTiles", settings.showMoreTiles)
@@ -2169,6 +2188,9 @@ class LauncherRepository(
                     tile.launcherUserSerial?.let { put("launcherUserSerial", it) }
                 }
                 put("size", tile.size.name)
+                tile.iconPositionOverride?.let { put("iconPositionOverride", it) }
+                tile.showTileBackgroundOverride?.let { put("showTileBackgroundOverride", it) }
+                tile.showTileBorderOverride?.let { put("showTileBorderOverride", it) }
                 put("customSpanX", tile.customSpanX)
                 put("customSpanY", tile.customSpanY)
                 put("orderIndex", tile.orderIndex)
@@ -2270,6 +2292,8 @@ class LauncherRepository(
                     isDarkTheme = s.optBoolean("isDarkTheme", cur.isDarkTheme),
                     wp10TileStyle = try { Wp10TileStyle.valueOf(s.optString("wp10TileStyle", cur.wp10TileStyle.name)) } catch (_: Exception) { cur.wp10TileStyle },
                     tileOpacity = s.optDouble("tileOpacity", cur.tileOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
+                    defaultTileIconPosition = TileIconPosition.fromStored(
+                        s.opt("defaultTileIconPosition") as? String) ?: TileIconPosition.ORIGINAL,
                     wp10RevealBorder = s.optBoolean("wp10RevealBorder", cur.wp10RevealBorder),
                     showMoreTiles = s.optBoolean("showMoreTiles", cur.showMoreTiles),
                     tileCornerRadiusDp = s.optInt("tileCornerRadiusDp", cur.tileCornerRadiusDp),
@@ -2360,6 +2384,10 @@ class LauncherRepository(
                             launcherUserSerial = importedIdentity.second,
                             launcherIdentityState = importedIdentity.third,
                             size = parsedSize,
+                            iconPositionOverride = TileIconPosition.fromStored(
+                                obj.opt("iconPositionOverride") as? String)?.name,
+                            showTileBackgroundOverride = obj.opt("showTileBackgroundOverride") as? Boolean,
+                            showTileBorderOverride = obj.opt("showTileBorderOverride") as? Boolean,
                             customSpanX = obj.optInt("customSpanX", 0).coerceIn(0, 8),
                             customSpanY = obj.optInt("customSpanY", 0).coerceIn(0, 8),
                             orderIndex = obj.optInt("orderIndex", i),
