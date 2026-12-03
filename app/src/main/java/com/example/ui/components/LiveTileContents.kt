@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import com.example.data.model.AppCategory
 import com.example.data.model.AppItem
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TileEntity
+import com.example.data.model.TileIconPosition
 import com.example.data.model.TileSize
 import com.example.data.model.TileType
 import java.util.Locale
@@ -138,7 +141,8 @@ fun AppDrivenLiveTileContent(
     installedApps: List<AppItem>,
     telemetry: SystemTelemetry,
     useRealAppIcons: Boolean,
-    isHighlyTransparent: Boolean
+    isHighlyTransparent: Boolean,
+    iconPosition: TileIconPosition = TileIconPosition.ORIGINAL
 ) {
     if (tile.tileType == TileType.CLOCK_CALENDAR) {
         MetroDigitalClockTile(tile.size, isHighlyTransparent)
@@ -217,6 +221,49 @@ fun AppDrivenLiveTileContent(
             TileType.NOTES -> Icons.Default.Notes
             else -> resolveIconForTile(tile.customIconName, displayTitle)
         }
+    }
+
+    // Preserve the legacy renderer unless an explicit position is resolved.
+    // Reserve a separate text area to avoid overlapping the aligned icon and labels.
+    if (iconPosition != TileIconPosition.ORIGINAL) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(6.dp)) {
+            val showLabel = tile.size != TileSize.SMALL && maxHeight >= 64.dp
+            val showDetails = showLabel && maxHeight >= 110.dp &&
+                (tile.size == TileSize.WIDE || tile.size == TileSize.LARGE)
+            val desiredIcon = when (tile.size) {
+                TileSize.SMALL -> 28.dp
+                TileSize.MEDIUM -> 42.dp
+                TileSize.WIDE -> 34.dp
+                TileSize.LARGE -> 44.dp
+            }
+            Column(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val iconSize = minOf(desiredIcon, maxWidth, maxHeight).coerceAtLeast(0.dp)
+                    Box(Modifier.align(iconPosition.asTileAlignment()).size(iconSize)
+                        .testTag("positioned_tile_icon_" + tile.id), contentAlignment = Alignment.Center) {
+                        if (appIconBitmap != null) {
+                            Image(appIconBitmap, contentDescription = displayTitle, contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp)))
+                        } else {
+                            Icon(fallbackIcon, contentDescription = displayTitle, tint = Color.White,
+                                modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                if (showLabel) {
+                    Text(displayTitle, color = Color.White, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = textShadow),
+                        modifier = Modifier.fillMaxWidth())
+                }
+                if (showDetails) {
+                    Text(liveSubtitle, color = Color.White.copy(alpha = 0.9f), fontSize = 10.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(shadow = textShadow))
+                }
+            }
+        }
+        return
     }
 
     when (tile.size) {

@@ -111,6 +111,7 @@ import com.example.data.model.AllAppsViewMode
 import com.example.data.model.BatterySaverMode
 import com.example.data.model.DynamicAccentMode
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
 import com.example.data.model.WidgetEditToolbarMode
 import com.example.data.model.WallpaperSource
 import com.example.data.model.PageTransitionEffect
@@ -199,6 +200,7 @@ fun SettingsSheet(
     var tileCornerRadius by remember(settings.tileCornerRadiusDp) { mutableIntStateOf(settings.tileCornerRadiusDp) }
     var tileSpacingDp by remember(settings.tileSpacingDp) { mutableIntStateOf(settings.tileSpacingDp) }
     var useRealAppIcons by remember(settings.useRealAppIcons) { mutableStateOf(settings.useRealAppIcons) }
+    var defaultTileIconPosition by remember(settings.defaultTileIconPosition) { mutableStateOf(settings.defaultTileIconPosition) }
     var miuiGlassBorder by remember(settings.miuiGlassBorder) { mutableStateOf(settings.miuiGlassBorder) }
     var pageTransition by remember(settings.pageTransitionEffect) { mutableStateOf(settings.pageTransitionEffect) }
     var doubleTapToGlance by remember(settings.doubleTapToGlance) { mutableStateOf(settings.doubleTapToGlance) }
@@ -314,6 +316,7 @@ fun SettingsSheet(
                 tileCornerRadiusDp = tileCornerRadius,
                 tileSpacingDp = tileSpacingDp,
                 useRealAppIcons = useRealAppIcons,
+                defaultTileIconPosition = defaultTileIconPosition,
                 miuiGlassBorder = miuiGlassBorder,
                 pageTransitionEffect = pageTransition,
                 doubleTapToGlance = doubleTapToGlance,
@@ -822,6 +825,21 @@ fun SettingsSheet(
                                         tileOpacity = nextOpacity
                                         wp10TileStyle = nextStyle
                                         onUpdateTileAppearance(nextStyle, nextOpacity)
+                                    }
+                                )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Vị trí icon mặc định", color = Color.White, fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Áp dụng cho các ô dùng mặc định; không đổi nội dung tiện ích Android.",
+                                    color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                                TileIconPositionPicker(
+                                    selected = defaultTileIconPosition,
+                                    allowInherit = false,
+                                    accentColor = accent.color,
+                                    onSelect = { value ->
+                                        defaultTileIconPosition = value ?: TileIconPosition.ORIGINAL
+                                        applyChanges()
                                     }
                                 )
 

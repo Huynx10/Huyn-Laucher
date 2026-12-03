@@ -1092,6 +1092,9 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                         onOpenWidgetSettings = { tile ->
                             (context as? MainActivity)?.openWidgetSettings(tile)
                         },
+                        onSaveTileAppearance = { id, position, background, border ->
+                            viewModel.updateTileAppearanceOverrides(id, position, background, border)
+                        },
                         onPinNewTile = { tile -> viewModel.pinTile(tile) },
                         onEnterEditMode = { viewModel.enterEditMode() },
                         onExitEditMode = { viewModel.closeEditMode() },

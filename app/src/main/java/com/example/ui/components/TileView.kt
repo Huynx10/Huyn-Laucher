@@ -318,7 +318,8 @@ fun TileView(
                         installedApps = installedApps,
                         telemetry = telemetry,
                         useRealAppIcons = settings.useRealAppIcons,
-                        isHighlyTransparent = isHighlyTransparent
+                        isHighlyTransparent = isHighlyTransparent || tile.showTileBackgroundOverride == false,
+                        iconPosition = tile.resolvedIconPosition(settings)
                     )
                 }
             }

@@ -109,6 +109,7 @@ import com.example.data.model.AppCategory
 import com.example.data.model.AppItem
 import com.example.data.model.LauncherPage
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
 import com.example.data.model.WidgetEditToolbarMode
 import com.example.data.model.SmartFolderItem
 import com.example.data.model.SystemTelemetry
@@ -261,6 +262,7 @@ fun LumiaStartGrid(
     onCrossPageDragCancel: (String) -> Unit = {},
     crossPageDragCancelToken: Int = 0,
     onOpenWidgetSettings: (TileEntity) -> Unit = {},
+    onSaveTileAppearance: (String, TileIconPosition?, Boolean?, Boolean?) -> Unit = { _, _, _, _ -> },
     onPinNewTile: (TileEntity) -> Unit,
     onEnterEditMode: () -> Unit,
     onExitEditMode: () -> Unit = {},
@@ -281,6 +283,7 @@ fun LumiaStartGrid(
     val widgetHostManager = remember(context) { LumiaWidgetHostManager.getInstance(context) }
 
     var tileToMoveAcrossPages by remember { mutableStateOf<TileEntity?>(null) }
+    var appearanceTileId by remember { mutableStateOf<String?>(null) }
 
     var draggingTileId by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
@@ -1043,6 +1046,7 @@ fun LumiaStartGrid(
                     accentColor = accent.color,
                     canConfigure = canConfigureWidget,
                     canRemove = !settings.lockHomeLayout,
+                    onAppearance = { appearanceTileId = activeTile.id },
                     onWidgetSettings = { onOpenWidgetSettings(activeTile) },
                     onRemove = {
                         onSelectTileForEdit(null)
@@ -1050,6 +1054,22 @@ fun LumiaStartGrid(
                     },
                     onDone = { onSelectTileForEdit(null) }
                 )
+            }
+        }
+
+        appearanceTileId?.let { id ->
+            val target = tiles.firstOrNull { it.id == id }
+            if (target != null && selectedTileId == id && !settings.lockHomeLayout) {
+                TileAppearanceDialog(
+                    tile = target, settings = settings, accentColor = accent.color,
+                    onDismiss = { appearanceTileId = null },
+                    onSave = { position, background, border ->
+                        onSaveTileAppearance(id, position, background, border)
+                        appearanceTileId = null
+                    }
+                )
+            } else {
+                LaunchedEffect(id, selectedTileId, settings.lockHomeLayout) { appearanceTileId = null }
             }
         }
 
@@ -1530,6 +1550,7 @@ private fun SingleTileContextualBar(
     accentColor: Color,
     canConfigure: Boolean,
     canRemove: Boolean,
+    onAppearance: () -> Unit,
     onWidgetSettings: () -> Unit,
     onRemove: () -> Unit,
     onDone: () -> Unit
@@ -1554,6 +1575,13 @@ private fun SingleTileContextualBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        if (canRemove) {
+            SingleTilePillAction(
+                icon = Icons.Default.AutoAwesome, label = "Giao diện",
+                bgColor = Color.White.copy(alpha = 0.10f),
+                onClick = onAppearance, testTag = "contextual_bar_tile_appearance"
+            )
+        }
         if (canConfigure) {
             SingleTilePillAction(
                 icon = Icons.Default.Settings, label = "Cài đặt",

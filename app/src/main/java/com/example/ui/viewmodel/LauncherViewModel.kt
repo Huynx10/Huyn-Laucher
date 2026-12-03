@@ -17,6 +17,7 @@ import com.example.data.model.AppCategory
 import com.example.data.model.AppItem
 import com.example.data.model.LauncherPage
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
 import com.example.data.model.PageType
 import com.example.data.model.SmartFolderConfig
 import com.example.data.model.SystemTelemetry
@@ -629,6 +630,15 @@ class LauncherViewModel(
     fun groupHomeTilesManually(sourceId: String, targetId: String) {
         if (_settings.value.lockHomeLayout) return
         viewModelScope.launch { repository.groupHomeTilesManually(sourceId, targetId) }
+    }
+
+    fun updateTileAppearanceOverrides(
+        tileId: String, position: TileIconPosition?, background: Boolean?, border: Boolean?
+    ) {
+        if (_settings.value.lockHomeLayout) return
+        viewModelScope.launch {
+            repository.updateTileAppearanceOverrides(tileId, position, background, border)
+        }
     }
 
     fun updateTileCustomization(

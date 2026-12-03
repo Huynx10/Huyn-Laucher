@@ -744,6 +744,7 @@ class LauncherRepository(
         tileId: String, iconPosition: TileIconPosition?, showBackground: Boolean?, showBorder: Boolean?
     ) = withContext(Dispatchers.IO) {
         database.withTransaction {
+            if (loadSettings().lockHomeLayout) return@withTransaction
             val target = tileDao.getAllTiles().firstOrNull { it.id == tileId } ?: return@withTransaction
             tileDao.update(target.copy(
                 iconPositionOverride = iconPosition?.name,
