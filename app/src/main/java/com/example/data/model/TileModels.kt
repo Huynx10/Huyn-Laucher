@@ -198,7 +198,7 @@ data class SmartFolderConfig(
                                     packageName = itemObj.optString("packageName", ""),
                                     tileType = itemType,
                                     size = originalSize,
-                                    customSpanX = source.optInt("customSpanX", 0).coerceIn(0, 6),
+                                    customSpanX = source.optInt("customSpanX", 0).coerceIn(0, 8),
                                     customSpanY = source.optInt("customSpanY", 0).coerceIn(0, 8),
                                     orderIndex = source.optInt("orderIndex", 0),
                                     pageId = tile.pageId,

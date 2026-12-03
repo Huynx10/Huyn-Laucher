@@ -857,6 +857,27 @@ class DataSafetyRegressionTest {
         assertEquals(widget, restored.getValue(widget.id))
     }
 
+    @Test fun eightColumnTileWidthSurvivesFolderSnapshotAndUngroup() = runBlocking {
+        val original = TileEntity("wide_eight", "Wide app", packageName = "example.wide",
+            size = TileSize.WIDE, customSpanX = 8, customSpanY = 2, gridX = 0, gridY = 0)
+        val second = TileEntity("second", "Second", packageName = "example.second",
+            gridX = 0, gridY = 3)
+        val widget = TileEntity("widget", "Widget", tileType = TileType.WIDGET,
+            appWidgetId = 1930, widgetProvider = "example/.Provider", gridX = 0, gridY = 8)
+        db.tileDao().insertAll(listOf(original, second, widget))
+        val folder = requireNotNull(repo.groupHomeTilesManually(original.id, second.id))
+        val snapshot = SmartFolderConfig.fromTile(folder).items
+            .single { it.sourceTile?.id == original.id }.sourceTile!!
+        // Current window may be narrower, but the stored tablet span must survive.
+        assertEquals(8, snapshot.customSpanX)
+        repo.ungroupSmartFolderToTiles(folder.id)
+        val restored = db.tileDao().getAllTiles().associateBy { it.id }
+        assertEquals(setOf(original.id, second.id, widget.id), restored.keys)
+        assertEquals(8, restored.getValue(original.id).customSpanX)
+        assertEquals(2, restored.getValue(original.id).customSpanY)
+        assertEquals(widget, restored.getValue(widget.id))
+    }
+
     @Test fun ungroupRestoresAllItemsBeyondPreviewLimit() = runBlocking {
         val items = (1..12).map { SmartFolderItem("app_$it", "App $it", "example.app$it") }
         db.tileDao().insertOrUpdate(TileEntity("folder", "Folder", tileType = TileType.SMART_FOLDER,
