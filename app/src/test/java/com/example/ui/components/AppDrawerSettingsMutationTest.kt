@@ -1,6 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -70,6 +75,47 @@ class AppDrawerSettingsMutationTest {
             assertEquals(initial.appDrawerCustomOrder, latest.appDrawerCustomOrder)
             assertTrue(latest.lockHomeLayout)
         }
+    }
+
+    @Test fun folderBrowsingDoesNotExposeRemoveUntilEditAndRetainsApp() {
+        val folder = AppFolder("existing", "Ảnh", listOf(app.packageName), AppCategory.ALL, 0)
+        val state = mutableStateOf(LauncherSettings(appDrawerFolders = listOf(folder), useRealAppIcons = false))
+        compose.setContent {
+            MaterialTheme {
+                AppDrawer(apps = listOf(app), homePages = emptyList(), settings = state.value,
+                    onLaunchApp = {}, onPinAppToPage = { _, _ -> },
+                    onMutateSettings = { edit -> edit(state.value).also { state.value = it } })
+            }
+        }
+        compose.onNodeWithTag("app_folder_existing").performClick()
+        compose.onNodeWithTag("drawer_folder_dialog").assertExists()
+        compose.onAllNodesWithContentDescription("Bỏ Camera khỏi thư mục").assertCountEquals(0)
+        compose.runOnIdle { assertEquals(listOf(folder), state.value.appDrawerFolders) }
+        compose.onNodeWithTag("drawer_folder_edit").performClick()
+        compose.onNodeWithContentDescription("Bỏ Camera khỏi thư mục").performClick()
+        compose.runOnIdle { assertTrue(state.value.appDrawerFolders.isEmpty()) }
+        compose.onNodeWithTag("drawer_app_grid_" + app.drawerKey).assertExists()
+    }
+
+    @Test fun customOrderWithManyAppsCanSwipeToAnotherPage() {
+        val apps = (0 until 60).map { index ->
+            AppItem(label = "App " + index.toString().padStart(2, '0'),
+                packageName = "com.example.app" + index)
+        }
+        val settings = LauncherSettings(allAppsSortOrder = AllAppsSortOrder.CUSTOM,
+            allAppsGridColumns = 4, useRealAppIcons = false)
+        compose.setContent {
+            MaterialTheme {
+                AppDrawer(apps = apps, homePages = emptyList(), settings = settings,
+                    onLaunchApp = {}, onPinAppToPage = { _, _ -> },
+                    onMutateSettings = { edit -> edit(settings) })
+            }
+        }
+        compose.onNodeWithTag("drawer_page_indicator").assertExists()
+        compose.onNodeWithTag("drawer_horizontal_pages").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("drawer_page_indicator").assertExists()
+        compose.onAllNodesWithTag("drawer_app_grid_" + apps.first().drawerKey).assertCountEquals(0)
     }
 
     @Test fun gridFolderIsAccessibleWithoutFilterChipsAndSearchFindsGroupedApp() {

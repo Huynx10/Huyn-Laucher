@@ -1064,14 +1064,7 @@ fun AppDrawer(
                     ) {
                         if (editingFolder) OutlinedTextField(
                             value = folderTitleText,
-                            onValueChange = { newTitle ->
-                                folderTitleText = newTitle
-                                onMutateSettings { latest ->
-                                    latest.copy(appDrawerFolders = latest.appDrawerFolders.map {
-                                        if (it.id == freshFolder.id) it.copy(title = newTitle) else it
-                                    })
-                                }
-                            },
+                            onValueChange = { newTitle -> folderTitleText = newTitle },
                             label = { Text("Tên thư mục", color = Color.White.copy(alpha = 0.65f)) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1086,8 +1079,21 @@ fun AppDrawer(
                                 fontSize = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
-                        IconButton(onClick = { editingFolder = !editingFolder },
-                            modifier = Modifier.testTag("drawer_folder_edit")) {
+                        IconButton(onClick = {
+                            if (editingFolder) {
+                                val title = folderTitleText.trim().ifBlank { freshFolder.title }
+                                if (title != freshFolder.title) {
+                                    onMutateSettings { latest ->
+                                        latest.copy(appDrawerFolders = latest.appDrawerFolders.map {
+                                            if (it.id == freshFolder.id) it.copy(title = title) else it
+                                        })
+                                    }
+                                }
+                            } else {
+                                folderTitleText = freshFolder.title
+                            }
+                            editingFolder = !editingFolder
+                        }, modifier = Modifier.testTag("drawer_folder_edit")) {
                             Icon(if (editingFolder) Icons.Default.Check else Icons.Default.Edit,
                                 contentDescription = if (editingFolder) "Xong" else "Chỉnh sửa thư mục",
                                 tint = Color.White)
@@ -1118,7 +1124,7 @@ fun AppDrawer(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(((folderApps.size + 1 + 2) / 3).coerceIn(1, 3) * 104.dp)
+                            .height(104.dp * ((folderApps.size + 1 + 2) / 3).coerceIn(1, 3))
                     ) {
                         items(folderApps, key = { it.drawerKey }) { memberApp ->
                             Box(modifier = Modifier.fillMaxWidth()) {
