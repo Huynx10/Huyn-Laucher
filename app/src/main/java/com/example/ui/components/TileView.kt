@@ -285,14 +285,8 @@ fun TileView(
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 tile.tileType == TileType.SMART_FOLDER -> {
-                    SmartFolderLiveTileContent(
-                        tile = tile,
-                        settings = settings,
-                        installedApps = installedApps,
-                        interactiveSubSlots = !isTileSelected && !isHomeEditMode && !isResizingActive,
-                        isBatterySaverActive = isBatterySaverActive,
-                        onLaunchItem = onLaunchSmartFolderItem,
-                        onOpenFolder = onOpenSmartFolder
+                    ClassicFolderTilePreview(
+                        tile = tile, settings = settings, installedApps = installedApps
                     )
                 }
                 tile.hasBoundOrLinkedWidget() -> {

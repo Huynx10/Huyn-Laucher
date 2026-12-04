@@ -255,6 +255,7 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
     val isGlanceScreenOpen by viewModel.isGlanceScreenOpen.collectAsStateWithLifecycle()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val activeSmartFolderRequest by viewModel.activeSmartFolderRequest.collectAsStateWithLifecycle()
+    var managingFolderId by remember { mutableStateOf<String?>(null) }
     val cloudAuthState by viewModel.cloudAuthState.collectAsStateWithLifecycle()
     val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
     val isCloudSyncing by viewModel.isCloudSyncing.collectAsStateWithLifecycle()
@@ -698,7 +699,10 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                 crossPageDragCancelToken++ // cancel source drag recognizer without committing
                 cancelCrossPageDrag(restoreSource = true)
             }
-            activeSmartFolderRequest != null -> viewModel.closeSmartFolder()
+            activeSmartFolderRequest != null -> {
+                managingFolderId = null
+                viewModel.closeSmartFolder()
+            }
             isGlanceScreenOpen -> viewModel.closeGlanceScreen()
             selectedTileId != null -> viewModel.clearSelectedTile()
             isEditMode -> viewModel.closeEditMode()
@@ -711,6 +715,16 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
     }
 
     val currentPage = pages.getOrNull(pagerState.currentPage)
+    LaunchedEffect(currentPage?.id, activeSmartFolderRequest?.tileId, tiles, isEditMode, selectedTileId) {
+        val id = activeSmartFolderRequest?.tileId
+        if (id == null) {
+            managingFolderId = null
+        } else if (isEditMode || selectedTileId != null ||
+            tiles.none { it.id == id && it.pageId == currentPage?.id && it.tileType == TileType.SMART_FOLDER }) {
+            managingFolderId = null
+            viewModel.closeSmartFolder()
+        }
+    }
     val isBatterySaverActive = remember(
         settings.batterySaverMode,
         settings.batterySaverThresholdPct,
@@ -1133,13 +1147,23 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                                 existingWidgetId = targetTile.appWidgetId
                             )
                         },
+                        expandedFolderId = activeSmartFolderRequest?.tileId?.takeIf {
+                            managingFolderId == null && pagerState.currentPage == pageIndex
+                        },
+                        onCloseSmartFolder = { viewModel.closeSmartFolder() },
+                        onManageSmartFolder = { folderTile ->
+                            if (!settings.lockHomeLayout) managingFolderId = folderTile.id
+                        },
                         onOpenSmartFolder = { folderTile, pivotX, pivotY ->
-                            viewModel.openSmartFolder(folderTile.id, pivotX, pivotY)
+                            if (activeSmartFolderRequest?.tileId == folderTile.id) viewModel.closeSmartFolder()
+                            else viewModel.openSmartFolder(folderTile.id, pivotX, pivotY)
                         },
                         onLaunchSmartFolderItem = { item ->
                             when {
                                 item.packageName.isNotEmpty() -> {
-                                    val launched = viewModel.launchApp(item.packageName)
+                                    val launched = item.sourceTile?.let { viewModel.launchTile(it) }
+                                        ?: viewModel.launchApp(item.packageName)
+                                    if (!launched) Toast.makeText(context, "Không thể mở ứng dụng hoặc hồ sơ này.", Toast.LENGTH_SHORT).show()
                                 }
                                 item.tileType == TileType.PERFORMANCE -> {
                                     viewModel.optimizeMemory()
@@ -1436,8 +1460,8 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
             )
         }
 
-        // MIUI / HyperOS Expanded Smart Folder Overlay with origin-aware spring opening animation
-        activeSmartFolderRequest?.let { req ->
+        // Explicit management only. Normal folder taps expand inside Home.
+        activeSmartFolderRequest?.takeIf { it.tileId == managingFolderId }?.let { req ->
             val folderTile = tiles.find { it.id == req.tileId && it.tileType == TileType.SMART_FOLDER }
             if (folderTile != null) {
                 SmartFolderExpandedOverlay(
@@ -1449,7 +1473,9 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                     onLaunchItem = { item ->
                         when {
                             item.packageName.isNotEmpty() -> {
-                                viewModel.launchApp(item.packageName)
+                                val launched = item.sourceTile?.let { viewModel.launchTile(it) }
+                                    ?: viewModel.launchApp(item.packageName)
+                                if (!launched) Toast.makeText(context, "Không thể mở ứng dụng hoặc hồ sơ này.", Toast.LENGTH_SHORT).show()
                             }
                             item.tileType == TileType.PERFORMANCE -> {
                                 val fresh = viewModel.optimizeMemory()
@@ -1483,7 +1509,7 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                     onUngroupFolder = {
                         viewModel.ungroupSmartFolderToTiles(folderTile.id)
                     },
-                    onDismiss = { viewModel.closeSmartFolder() }
+                    onDismiss = { managingFolderId = null; viewModel.closeSmartFolder() }
                 )
             }
         }

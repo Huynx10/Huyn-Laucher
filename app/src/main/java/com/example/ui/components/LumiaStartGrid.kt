@@ -85,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -112,6 +113,7 @@ import com.example.data.model.LauncherSettings
 import com.example.data.model.TileIconPosition
 import com.example.data.model.WidgetEditToolbarMode
 import com.example.data.model.SmartFolderItem
+import com.example.data.model.SmartFolderConfig
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TileEntity
 import com.example.data.model.TileSize
@@ -271,6 +273,9 @@ fun LumiaStartGrid(
     installedWidgets: List<WidgetProviderItem> = emptyList(),
     onPickAndBindWidget: (WidgetProviderItem, String, String?) -> Unit = { _, _, _ -> },
     onRequestRebindWidget: (TileEntity) -> Unit = {},
+    expandedFolderId: String? = null,
+    onCloseSmartFolder: () -> Unit = {},
+    onManageSmartFolder: (TileEntity) -> Unit = {},
     onOpenSmartFolder: (TileEntity, Float, Float) -> Unit = { _, _, _ -> },
     onLaunchSmartFolderItem: (SmartFolderItem) -> Unit = {},
     modifier: Modifier = Modifier
@@ -409,7 +414,37 @@ fun LumiaStartGrid(
             (maxTileBottomRow + extraRows).coerceAtLeast(minScreenRows)
         }
 
-        val canvasHeight = topPadding + (cellStepDp * canvasRows) + if (isEditMode) 96.dp else 48.dp
+        // Expansion is a view-only insertion. Never feed these visual offsets into Room.
+        val activeInlineFolder = positionedTiles.firstOrNull {
+            it.tile.id == expandedFolderId && it.tile.tileType == TileType.SMART_FOLDER
+        }?.takeIf { !isEditMode && selectedTileId == null && draggingTileId == null && resizingTileId == null }
+        val inlineItems = remember(activeInlineFolder?.tile, installedApps, settings.customAppCategories) {
+            activeInlineFolder?.let {
+                SmartFolderConfig.resolveEffectiveItems(SmartFolderConfig.fromTile(it.tile),
+                    installedApps, settings.customAppCategories)
+            }.orEmpty()
+        }
+        val insertionRow = activeInlineFolder?.let { folder ->
+            resolveInlineFolderBoundary(folder.gridY + folder.spanY,
+                positionedTiles.map { it.gridY to (it.gridY + it.spanY) })
+        }
+        var lastInsertionRow by remember(currentPage.id) { mutableIntStateOf(0) }
+        LaunchedEffect(insertionRow) { insertionRow?.let { lastInsertionRow = it } }
+        val visualBoundary = insertionRow ?: lastInsertionRow
+        val targetFolderHeight = if (activeInlineFolder == null) 0.dp else
+            (64.dp + (cellStepDp * ((inlineItems.size + totalCols - 1) / totalCols).coerceIn(1, 3))
+                .coerceIn(72.dp, 300.dp))
+        val animatedFolderHeight by animateDpAsState(
+            targetValue = targetFolderHeight,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+            label = "classicInlineFolderHeight"
+        )
+        // Editing uses canonical geometry immediately; animated displacement is never a drop target.
+        val folderGap = if (isEditMode || selectedTileId != null || isBatterySaverActive)
+            targetFolderHeight else animatedFolderHeight.coerceAtLeast(0.dp)
+        val inlineDisplaced = activeInlineFolder != null || folderGap > 0.dp
+        val canvasHeight = topPadding + (cellStepDp * canvasRows) + folderGap +
+            if (isEditMode) 96.dp else 48.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional subtle page title only when page has tiles and user enabled it
@@ -493,10 +528,11 @@ fun LumiaStartGrid(
                         // Its long-press cannot consume the Tile's DOWN or cancel a drag.
                         Box(
                             modifier = Modifier.matchParentSize()
-                                .pointerInput(isEditMode, selectedTileId, settings.doubleTapToGlance) {
+                                .pointerInput(isEditMode, selectedTileId, settings.doubleTapToGlance, expandedFolderId) {
                                     detectTapGestures(
                                         onTap = {
                                             when {
+                                                expandedFolderId != null -> onCloseSmartFolder()
                                                 selectedTileId != null -> onSelectTileForEdit(null)
                                                 isEditMode -> onExitEditMode()
                                             }
@@ -679,7 +715,25 @@ fun LumiaStartGrid(
                             }
                         }
 
-                        // Render each tile with keyed Spring-Based Physics (Windows 10 Mobile + One UI 9.0 + HyperOS)
+                        activeInlineFolder?.let { folder ->
+                            Box(Modifier.offset(x = horizontalPadding,
+                                y = topPadding + cellStepDp * visualBoundary)
+                                .width(availableContentWidth).height(folderGap)
+                                .clipToBounds().zIndex(2f)
+                                .testTag("inline_folder_" + folder.tile.id)) {
+                                ClassicInlineFolderPanel(
+                                    folder = folder.tile, items = inlineItems,
+                                    settings = settings, telemetry = telemetry,
+                                    installedApps = installedApps, columns = totalCols,
+                                    unitSize = unitSize, spacing = tileSpacing,
+                                    onLaunch = onLaunchSmartFolderItem,
+                                    onCollapse = onCloseSmartFolder,
+                                    onManage = { onManageSmartFolder(folder.tile) }
+                                )
+                            }
+                        }
+
+                        // Render canonical positions plus the view-only folder insertion.
                         positionedTiles.forEach { positioned ->
                             key(positioned.tile.id) {
                                 val tile = positioned.tile
@@ -688,7 +742,8 @@ fun LumiaStartGrid(
                                 val isResizing = resizingTileId == tile.id
 
                                 val baseTileX = horizontalPadding + (cellStepDp * positioned.gridX)
-                                val baseTileY = topPadding + (cellStepDp * positioned.gridY)
+                                val baseTileY = topPadding + (cellStepDp * positioned.gridY) +
+                                    if (positioned.gridY >= visualBoundary) folderGap else 0.dp
                                 val baseTileWidth = (unitSize * positioned.spanX) + (tileSpacing * (positioned.spanX - 1))
                                 val baseTileHeight = (unitSize * positioned.spanY) + (tileSpacing * (positioned.spanY - 1))
 
@@ -706,7 +761,7 @@ fun LumiaStartGrid(
                                 val targetTileHeight = (baseTileHeight + elasticDeltaH)
                                     .coerceIn(unitSize * 0.72f, (unitSize * 4) + (tileSpacing * 3) + 24.dp)
 
-                                val shouldAnimateTileBounds = !isBatterySaverActive && !isDragging &&
+                                val shouldAnimateTileBounds = !isBatterySaverActive && !isDragging && !inlineDisplaced &&
                                     (selectedTileId != null || isEditMode || draggingTileId != null || resizingTileId != null)
 
                                 val animatedTileX = if (shouldAnimateTileBounds) {
@@ -796,7 +851,7 @@ fun LumiaStartGrid(
                                     TileView(
                                         tile = tile,
                                         modifier = Modifier.fillMaxSize().onGloballyPositioned { tileCoords[0] = it },
-                                        dragCallbacks = if (!settings.lockHomeLayout &&
+                                        dragCallbacks = if (!inlineDisplaced && !settings.lockHomeLayout &&
                                             (selectedTileId == null || isThisTileSelected)
                                         ) MetroTileDragCallbacks(
                                             cancelToken = crossPageDragCancelToken,
@@ -894,6 +949,7 @@ fun LumiaStartGrid(
                                                     onOpenSmartFolder(tile, tileCenterFractionX, computeTileCenterFractionY())
                                                 }
                                                 else -> {
+                                                    if (activeInlineFolder != null) onCloseSmartFolder()
                                                     onTileClick(tile)
                                                 }
                                             }
