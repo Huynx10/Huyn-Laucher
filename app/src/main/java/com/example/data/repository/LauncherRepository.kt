@@ -1969,7 +1969,7 @@ class LauncherRepository(
     }
 
     fun loadSettings(): LauncherSettings {
-        val sortOrderStr = readHomeString("all_apps_sort_order", AllAppsSortOrder.NAME_ASC.name)
+        val sortOrderStr = readHomeString("all_apps_sort_order", AllAppsSortOrder.CUSTOM.name)
         val transitionStr = readHomeString("page_transition_effect", PageTransitionEffect.TURNSTILE_3D.name)
         val wp10StyleStr = try {
             prefs.getString("wp10_tile_style", Wp10TileStyle.TINTED_TRANSLUCENT.name)

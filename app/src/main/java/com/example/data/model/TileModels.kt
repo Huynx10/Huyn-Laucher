@@ -402,6 +402,7 @@ enum class AllAppsViewMode(val label: String) {
 }
 
 enum class AllAppsSortOrder(val label: String) {
+    CUSTOM("Thứ tự tùy chỉnh"),
     NAME_ASC("Tên (A → Z)"),
     NAME_DESC("Tên (Z → A)"),
     USER_FIRST("Ứng dụng cá nhân trước")
@@ -854,7 +855,7 @@ data class LauncherSettings(
     val showPageHeaderTitle: Boolean = false,
     val allAppsViewMode: AllAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
     val allAppsGridColumns: Int = 4,
-    val allAppsSortOrder: AllAppsSortOrder = AllAppsSortOrder.NAME_ASC,
+    val allAppsSortOrder: AllAppsSortOrder = AllAppsSortOrder.CUSTOM,
     val allAppsShowSearchBar: Boolean = true,
     val allAppsShowLetterHeaders: Boolean = true,
     val allAppsCategorizedEnabled: Boolean = true,

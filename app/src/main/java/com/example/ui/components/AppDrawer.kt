@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -131,6 +134,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -372,7 +377,7 @@ fun AppDrawer(
         }
 
         when (settings.allAppsSortOrder) {
-            AllAppsSortOrder.NAME_ASC -> filtered.sortedBy { it.label.lowercase(Locale.getDefault()) }
+            AllAppsSortOrder.CUSTOM, AllAppsSortOrder.NAME_ASC -> filtered.sortedBy { it.label.lowercase(Locale.getDefault()) }
             AllAppsSortOrder.NAME_DESC -> filtered.sortedByDescending { it.label.lowercase(Locale.getDefault()) }
             AllAppsSortOrder.USER_FIRST -> filtered.sortedWith(
                 compareBy<AppItem> { it.isSystemApp }.thenBy { it.label.lowercase(Locale.getDefault()) }
@@ -386,6 +391,7 @@ fun AppDrawer(
         categorizedApps,
         settings.appDrawerFolders,
         settings.appDrawerCustomOrder,
+        settings.allAppsSortOrder,
         searchQuery,
         isAndroidSearchMode
     ) {
@@ -411,7 +417,20 @@ fun AppDrawer(
                 .map { GridDrawerEntry.AppEntry(it) }
 
             val combined = visibleFolders + ungroupedApps
-            if (settings.appDrawerCustomOrder.isEmpty()) {
+            val labelOf: (GridDrawerEntry) -> String = {
+                when (it) {
+                    is GridDrawerEntry.AppEntry -> it.app.label
+                    is GridDrawerEntry.FolderEntry -> it.folder.title
+                }.lowercase(Locale.getDefault())
+            }
+            if (settings.allAppsSortOrder != AllAppsSortOrder.CUSTOM) {
+                when (settings.allAppsSortOrder) {
+                    AllAppsSortOrder.NAME_ASC -> combined.sortedBy(labelOf)
+                    AllAppsSortOrder.NAME_DESC -> combined.sortedByDescending(labelOf)
+                    AllAppsSortOrder.USER_FIRST -> combined
+                    AllAppsSortOrder.CUSTOM -> combined
+                }
+            } else if (settings.appDrawerCustomOrder.isEmpty()) {
                 combined
             } else {
                 val orderMap = settings.appDrawerCustomOrder.withIndex().associate { it.value to it.index }
@@ -518,7 +537,12 @@ fun AppDrawer(
 
     fun reorderGridEntries(fromKey: String, toKey: String) {
         if (fromKey == toKey) return
+        if (settings.allAppsSortOrder != AllAppsSortOrder.CUSTOM) {
+            Toast.makeText(context, "Chọn thứ tự tùy chỉnh để di chuyển ứng dụng.", Toast.LENGTH_SHORT).show()
+            return
+        }
         onMutateSettings { latest ->
+            if (latest.allAppsSortOrder != AllAppsSortOrder.CUSTOM) return@onMutateSettings latest
             val currentKeys = (latest.appDrawerCustomOrder + gridEntries.map { it.key }).distinct().toMutableList()
             val fromIdx = currentKeys.indexOf(fromKey)
             val toIdx = currentKeys.indexOf(toKey)
@@ -652,8 +676,10 @@ fun AppDrawer(
                 } else {
                     // Clean Grid View with Long-Press Drag & Drop Grouping + Empty Space Long-Press for Settings Mode
                     val cols = settings.allAppsGridColumns.coerceIn(3, 6)
+                    val renderGrid: @Composable (List<GridDrawerEntry>, Boolean) -> Unit = { pageEntries, paged ->
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(cols),
+                        // Compact screens keep a vertical escape hatch, including large text.
                         contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -661,7 +687,7 @@ fun AppDrawer(
                             .fillMaxSize()
                             .testTag("app_drawer_grid")
                     ) {
-                        items(gridEntries, key = { it.key }) { entry ->
+                        items(pageEntries, key = { it.key }) { entry ->
                             DisposableEffect(entry.key, gridItemBounds) {
                                 onDispose { gridItemBounds.remove(entry.key) }
                             }
@@ -791,7 +817,7 @@ fun AppDrawer(
                         }
 
                         // Empty space at bottom of grid — long-press enters launcher Edit/Settings Mode
-                        item(
+                        if (!paged || pageEntries.size < cols) item(
                             key = "grid_empty_space_footer",
                             span = { GridItemSpan(cols) }
                         ) {
@@ -811,6 +837,49 @@ fun AppDrawer(
                             )
                         }
                     }
+                    }
+                    if (settings.allAppsSortOrder == AllAppsSortOrder.CUSTOM && !inSearch) {
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val rowHeight = 54.dp + 6.dp + 18.dp * density.fontScale + 12.dp + 14.dp
+                            val capacity = drawerPageCapacity(
+                                (maxHeight.value - 50f).coerceAtLeast(0f), rowHeight.value, cols)
+                            val pages = remember(gridEntries, capacity) { gridEntries.chunked(capacity) }
+                            val state = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+                            LaunchedEffect(pages.size) {
+                                if (state.currentPage >= pages.size && pages.isNotEmpty()) {
+                                    state.scrollToPage(pages.lastIndex)
+                                }
+                            }
+                            if (pages.size <= 1) {
+                                // No nested horizontal gesture when the drawer fits on one page.
+                                renderGrid(gridEntries, true)
+                            } else {
+                                Column(Modifier.fillMaxSize()) {
+                                    HorizontalPager(state = state,
+                                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("drawer_horizontal_pages"),
+                                        userScrollEnabled = draggingEntry == null,
+                                        beyondViewportPageCount = 0
+                                    ) { page ->
+                                        renderGrid(pages.getOrElse(page) { emptyList() }, true)
+                                    }
+                                    Row(Modifier.fillMaxWidth().height(28.dp)
+                                        .testTag("drawer_page_indicator")
+                                        .semantics { contentDescription = "Trang ${state.currentPage + 1} trên ${pages.size}" },
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        val start = (state.currentPage - 3).coerceIn(0, (pages.size - 7).coerceAtLeast(0))
+                                        for (index in start until minOf(start + 7, pages.size)) {
+                                            Box(Modifier.padding(horizontal = 3.dp)
+                                                .size(if (index == state.currentPage) 8.dp else 6.dp)
+                                                .background(Color.White.copy(alpha = if (index == state.currentPage) 1f else 0.35f), CircleShape))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        renderGrid(gridEntries, false)
+                    }
                 }
             }
             // Bottom search remains reachable without shifting drag targets.
@@ -829,7 +898,13 @@ fun AppDrawer(
                     onOpenNativeFinder = { openNativeFinder() }
                 )
             } else {
-                OneUiDrawerBottomBar(onOpenSearch = { openLocalSearch() }, onOpenNativeFinder = { openLocalSearch(); openNativeFinder() })
+                OneUiDrawerBottomBar(
+                    sortOrder = settings.allAppsSortOrder,
+                    onSortOrder = { order -> onMutateSettings { latest -> latest.copy(allAppsSortOrder = order) } },
+                    onSettings = onEnterEditMode,
+                    onOpenSearch = { openLocalSearch() },
+                    onOpenNativeFinder = { openLocalSearch(); openNativeFinder() }
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1201,10 +1276,35 @@ fun AppDrawer(
 /** Bottom search pill follows the recent Galaxy Apps screen layout. */
 @Composable
 private fun OneUiDrawerBottomBar(
+    sortOrder: AllAppsSortOrder,
+    onSortOrder: (AllAppsSortOrder) -> Unit,
+    onSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenNativeFinder: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var sortOpen by remember { mutableStateOf(false) }
+    if (sortOpen) {
+        AlertDialog(onDismissRequest = { sortOpen = false },
+            title = { Text("Sắp xếp") },
+            text = {
+                Column {
+                    listOf(AllAppsSortOrder.CUSTOM, AllAppsSortOrder.NAME_ASC).forEach { mode ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                            onSortOrder(mode)
+                            sortOpen = false
+                        }.testTag("drawer_sort_" + mode.name),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = mode == sortOrder,
+                                onClick = { onSortOrder(mode); sortOpen = false })
+                            Text(if (mode == AllAppsSortOrder.CUSTOM) "Thứ tự tùy chỉnh" else "Thứ tự chữ cái")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { sortOpen = false }) { Text("Hủy") } }
+        )
+    }
     Row(Modifier.fillMaxWidth().height(52.dp)
         .clip(RoundedCornerShape(28.dp))
         .background(Color(0xDD303034))
@@ -1223,6 +1323,14 @@ private fun OneUiDrawerBottomBar(
                 Icon(Icons.Default.MoreVert, contentDescription = "Tùy chọn", tint = Color.White)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("Sắp xếp") }, onClick = {
+                    menuOpen = false
+                    sortOpen = true
+                })
+                DropdownMenuItem(text = { Text("Cài đặt") }, onClick = {
+                    menuOpen = false
+                    onSettings()
+                })
                 DropdownMenuItem(text = { Text("Finder Samsung") }, onClick = {
                     menuOpen = false
                     onOpenNativeFinder()

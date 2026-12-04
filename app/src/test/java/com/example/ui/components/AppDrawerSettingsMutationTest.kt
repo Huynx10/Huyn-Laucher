@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
+import com.example.data.model.AllAppsSortOrder
 import com.example.data.model.AppCategory
 import com.example.data.model.AppFolder
 import com.example.data.model.AppItem
@@ -47,6 +48,27 @@ class AppDrawerSettingsMutationTest {
         compose.runOnIdle {
             assertTrue(latest.lockHomeLayout)
             assertEquals(listOf(app.packageName), latest.appDrawerFolders.single().appPackages)
+        }
+    }
+
+    @Test fun sortingChangesOnlySortModeAndKeepsManualOrder() {
+        val initial = LauncherSettings(appDrawerCustomOrder = listOf(app.drawerKey),
+            allAppsSortOrder = AllAppsSortOrder.CUSTOM, useRealAppIcons = false)
+        var latest = initial.copy(lockHomeLayout = true)
+        compose.setContent {
+            MaterialTheme {
+                AppDrawer(apps = listOf(app), homePages = emptyList(), settings = initial,
+                    onLaunchApp = {}, onPinAppToPage = { _, _ -> },
+                    onMutateSettings = { edit -> edit(latest).also { latest = it } })
+            }
+        }
+        compose.onNodeWithTag("drawer_more_options").performClick()
+        compose.onNodeWithText("Sắp xếp").performClick()
+        compose.onNodeWithTag("drawer_sort_NAME_ASC").performClick()
+        compose.runOnIdle {
+            assertEquals(AllAppsSortOrder.NAME_ASC, latest.allAppsSortOrder)
+            assertEquals(initial.appDrawerCustomOrder, latest.appDrawerCustomOrder)
+            assertTrue(latest.lockHomeLayout)
         }
     }
 
