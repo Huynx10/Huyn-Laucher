@@ -142,7 +142,8 @@ internal data class TileAppearanceDraft(
 @Composable
 internal fun TileAppearanceDialog(
     tile: TileEntity, settings: LauncherSettings, accentColor: Color,
-    onDismiss: () -> Unit, onSave: (TileIconPosition?, Boolean?, Boolean?) -> Unit
+    onDismiss: () -> Unit, onSave: (TileIconPosition?, Boolean?, Boolean?) -> Unit,
+    homeColumns: Int = if (settings.showMoreTiles) 6 else 4
 ) {
     val hasIcon = !tile.hasBoundOrLinkedWidget() && tile.tileType != TileType.CLOCK_CALENDAR && tile.tileType != TileType.SMART_FOLDER
     var draft by remember(tile.id) { mutableStateOf(TileAppearanceDraft.fromTile(tile)) }
@@ -172,11 +173,11 @@ internal fun TileAppearanceDialog(
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.fillMaxWidth().background(primary.copy(alpha = 0.045f), RoundedCornerShape(20.dp))
                     .padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Xem trước", color = secondary, fontSize = 12.sp)
+                    Text("Xem trước bố cục", color = secondary, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
                     BoxWithConstraints(Modifier.fillMaxWidth().height(112.dp)
                         .background(Color(0xFF393D52), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                        val ratio = (tile.effectiveSpanX(8).toFloat() / tile.effectiveSpanY().coerceAtLeast(1)).coerceIn(0.35f, 4f)
+                        val ratio = (tile.effectiveSpanX(homeColumns).toFloat() / tile.effectiveSpanY().coerceAtLeast(1)).coerceIn(0.35f, 4f)
                         val previewWidth = minOf((maxWidth - 20.dp).coerceAtLeast(24.dp), 192.dp, 92.dp * ratio)
                         val previewHeight = (previewWidth / ratio).coerceIn(20.dp, 92.dp)
                         val previewShape = RoundedCornerShape(settings.tileCornerRadiusDp.coerceIn(0, 24).dp)

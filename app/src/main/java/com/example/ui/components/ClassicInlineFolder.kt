@@ -74,7 +74,10 @@ internal fun ClassicFolderTilePreview(
                                             Text("+" + (items.size - capacity + 1), color = Color.White,
                                                 fontSize = 10.sp, maxLines = 1)
                                         } else {
-                                            SmartFolderMiniIcon(member, settings.useRealAppIcons, iconSize)
+                                            SmartFolderMiniIcon(member,
+                                                settings.useRealAppIcons &&
+                                                    installedApps.count { it.packageName == member.packageName } == 1,
+                                                iconSize)
                                         }
                                     }
                                 }

@@ -596,6 +596,8 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
         val geometry = homeDropGeometries[target.id]
         val spanX = geometry?.let { TileSize.MEDIUM.effectiveSpanX(it.columns) }
         val cell = if (geometry != null && spanX != null && !settings.lockHomeLayout &&
+            activeSmartFolderRequest == null &&
+            geometry.containsReleasePoint(dragFingerRootX, dragFingerRootY) &&
             geometry.showMoreTilesAtMeasure == settings.showMoreTiles &&
             geometry.tileSpacingDpAtMeasure == settings.tileSpacingDp
         ) {
@@ -642,7 +644,10 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
             rootFinishedAcrossTileId = tileId
             val geometry = homeDropGeometries[target.id]
             val tile = tiles.firstOrNull { it.id == tileId }
-            val dropCell = if (geometry != null && tile != null) {
+            val dropCell = if (geometry != null && tile != null && activeSmartFolderRequest == null &&
+                geometry.containsReleasePoint(dragFingerRootX, dragFingerRootY) &&
+                geometry.showMoreTilesAtMeasure == settings.showMoreTiles &&
+                geometry.tileSpacingDpAtMeasure == settings.tileSpacingDp) {
                 geometry.resolveDrop(
                     dragFingerRootX - dragGrabOffsetX,
                     dragFingerRootY - dragGrabOffsetY,

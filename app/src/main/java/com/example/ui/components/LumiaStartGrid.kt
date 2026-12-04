@@ -200,10 +200,22 @@ data class HomePageDropGeometry(
     val cellStepPx: Float,
     val columns: Int,
     val showMoreTilesAtMeasure: Boolean? = null,
-    val tileSpacingDpAtMeasure: Int? = null
+    val tileSpacingDpAtMeasure: Int? = null,
+    val viewportWidthPx: Float? = null,
+    val viewportHeightPx: Float? = null,
+    val acceptsDrop: Boolean = true
 ) {
+    fun containsReleasePoint(x: Float, y: Float): Boolean {
+        if (!acceptsDrop || !x.isFinite() || !y.isFinite()) return false
+        val width = viewportWidthPx ?: return false
+        val height = viewportHeightPx ?: return false
+        return width.isFinite() && height.isFinite() && width > 0f && height > 0f &&
+            x >= viewportRootX && x < viewportRootX + width &&
+            y >= viewportRootY && y < viewportRootY + height
+    }
+
     fun resolveDrop(tileRootX: Float, tileRootY: Float, spanX: Int): Pair<Int, Int>? {
-        if (!tileRootX.isFinite() || !tileRootY.isFinite() ||
+        if (!acceptsDrop || !tileRootX.isFinite() || !tileRootY.isFinite() ||
             !viewportRootX.isFinite() || !viewportRootY.isFinite() ||
             !scrollYPx.isFinite() || !cellStepPx.isFinite() || cellStepPx <= 0f ||
             columns !in listOf(4, 6, 8) || spanX !in 1..columns
@@ -351,23 +363,9 @@ fun LumiaStartGrid(
         val cellStepDp = unitSize + tileSpacing
         val cellStepPx = with(density) { cellStepDp.toPx() }.coerceAtLeast(1f)
         var gridViewportRoot by remember(currentPage.id) { mutableStateOf(Offset.Unspecified) }
+        var viewportWidthPx by remember(currentPage.id) { mutableFloatStateOf(0f) }
+        var viewportHeightPx by remember(currentPage.id) { mutableFloatStateOf(0f) }
         val latestGeometryCallback by rememberUpdatedState(onCrossPageGridGeometry)
-        LaunchedEffect(
-            currentPage.id, gridViewportRoot, scrollState.value, totalCols, cellStepPx,
-            settings.showMoreTiles, settings.tileSpacingDp
-        ) {
-            if (gridViewportRoot != Offset.Unspecified) {
-                latestGeometryCallback(
-                    HomePageDropGeometry(
-                        currentPage.id,
-                        gridViewportRoot.x, gridViewportRoot.y, scrollState.value.toFloat(),
-                        with(density) { horizontalPadding.toPx() },
-                        with(density) { topPadding.toPx() }, cellStepPx, totalCols,
-                        settings.showMoreTiles, settings.tileSpacingDp
-                    )
-                )
-            }
-        }
 
         // Resolve deterministic 2D coordinates for each tile without auto-collapsing empty spaces
         val positionedTiles = remember(tiles, totalCols) {
@@ -443,6 +441,17 @@ fun LumiaStartGrid(
         val folderGap = if (isEditMode || selectedTileId != null || isBatterySaverActive)
             targetFolderHeight else animatedFolderHeight.coerceAtLeast(0.dp)
         val inlineDisplaced = activeInlineFolder != null || folderGap > 0.dp
+        LaunchedEffect(currentPage.id, gridViewportRoot, viewportWidthPx, viewportHeightPx,
+            scrollState.value, totalCols, cellStepPx, settings.showMoreTiles, settings.tileSpacingDp, inlineDisplaced) {
+            if (gridViewportRoot != Offset.Unspecified) {
+                latestGeometryCallback(HomePageDropGeometry(
+                    currentPage.id, gridViewportRoot.x, gridViewportRoot.y, scrollState.value.toFloat(),
+                    with(density) { horizontalPadding.toPx() }, with(density) { topPadding.toPx() },
+                    cellStepPx, totalCols, settings.showMoreTiles, settings.tileSpacingDp,
+                    viewportWidthPx, viewportHeightPx, acceptsDrop = !inlineDisplaced
+                ))
+            }
+        }
         val canvasHeight = topPadding + (cellStepDp * canvasRows) + folderGap +
             if (isEditMode) 96.dp else 48.dp
 
@@ -491,7 +500,11 @@ fun LumiaStartGrid(
                         .weight(1f)
                         .fillMaxWidth()
                         .testTag("empty_home_page_${currentPage.id}")
-                        .onGloballyPositioned { gridViewportRoot = it.positionInRoot() }
+                        .onGloballyPositioned {
+                            gridViewportRoot = it.positionInRoot()
+                            viewportWidthPx = it.size.width.toFloat()
+                            viewportHeightPx = it.size.height.toFloat()
+                        }
                         .pointerInput(isEditMode, settings.doubleTapToGlance) {
                             detectTapGestures(
                                 onDoubleTap = {
@@ -511,7 +524,11 @@ fun LumiaStartGrid(
                         .weight(1f)
                         .fillMaxWidth()
                         // Capture the viewport, not the scrolling content's translated origin.
-                        .onGloballyPositioned { gridViewportRoot = it.positionInRoot() }
+                        .onGloballyPositioned {
+                            gridViewportRoot = it.positionInRoot()
+                            viewportWidthPx = it.size.width.toFloat()
+                            viewportHeightPx = it.size.height.toFloat()
+                        }
                         .verticalScroll(scrollState)
                         .testTag(
                             if (tiles.isEmpty()) "empty_home_page_${currentPage.id}"
@@ -1101,6 +1118,7 @@ fun LumiaStartGrid(
             if (target != null && selectedTileId == id && !settings.lockHomeLayout) {
                 TileAppearanceDialog(
                     tile = target, settings = settings, accentColor = accent.color,
+                    homeColumns = totalCols,
                     onDismiss = { appearanceTileId = null },
                     onSave = { position, background, border ->
                         onSaveTileAppearance(id, position, background, border)

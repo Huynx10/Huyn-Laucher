@@ -89,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -486,7 +487,10 @@ fun AppDrawer(
     }
 
     fun addAppToExistingFolder(sourceApp: AppItem, targetFolderId: String) {
-        if (categorizedApps.count { it.packageName == sourceApp.packageName } != 1) return
+        if (categorizedApps.count { it.packageName == sourceApp.packageName } != 1) {
+            Toast.makeText(context, "Không thể nhóm ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
+            return
+        }
         onMutateSettings { latest ->
             if (latest.appDrawerFolders.none { it.id == targetFolderId }) latest else {
                 val updatedFolders = latest.appDrawerFolders.mapNotNull { f ->
@@ -505,12 +509,21 @@ fun AppDrawer(
     }
 
     fun removeAppFromFolder(app: AppItem) {
+        val sourceFolderId = selectedFolderId ?: return
+        if (categorizedApps.count { it.packageName == app.packageName } != 1) {
+            Toast.makeText(context, "Không thể thay đổi ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
+            return
+        }
         onMutateSettings { latest ->
             val updated = latest.appDrawerFolders.mapNotNull { folder ->
-                val remaining = folder.appPackages.filterNot { it == app.packageName }
-                if (remaining.isEmpty()) null else folder.copy(appPackages = remaining)
+                if (folder.id != sourceFolderId || app.packageName !in folder.appPackages) folder else {
+                    val remaining = folder.appPackages.filterNot { it == app.packageName }
+                    if (remaining.isEmpty()) null else folder.copy(appPackages = remaining)
+                }
             }
-            latest.copy(appDrawerFolders = updated)
+            val validFolderKeys = updated.map { "folder:" + it.id }.toSet()
+            latest.copy(appDrawerFolders = updated, appDrawerCustomOrder =
+                latest.appDrawerCustomOrder.filter { !it.startsWith("folder:") || it in validFolderKeys })
         }
     }
 
@@ -550,6 +563,15 @@ fun AppDrawer(
     }
 
     fun updateDragHoverTarget(fingerRootPos: Offset, dragged: GridDrawerEntry) {
+        // Search is a filtered view, never an ordering/grouping authority.
+        if (isAndroidSearchMode) {
+            hoveredCenterKey = null
+            centerHoverSinceMs = 0L
+            hoveredFolderId = null
+            hoveredTargetKey = null
+            activeDropIntent = GridDropIntent.NONE
+            return
+        }
         if (dragged is GridDrawerEntry.AppEntry || dragged is GridDrawerEntry.FolderEntry) {
             val folderTarget = folderTabBounds.entries.firstOrNull { (id, rect) ->
                 when (dragged) {
@@ -617,6 +639,7 @@ fun AppDrawer(
     }
 
     fun commitGridDrop(dragged: GridDrawerEntry) {
+        if (isAndroidSearchMode) return
         val app = (dragged as? GridDrawerEntry.AppEntry)?.app
         when (activeDropIntent) {
             GridDropIntent.GROUP_INTO_FOLDER -> if (app != null) {
@@ -718,43 +741,6 @@ fun AppDrawer(
                 )
             }
 
-            // Live Drag-and-Drop Action Banner when dragging an app in Grid View
-            AnimatedVisibility(visible = draggingEntry != null) {
-                val hintText = when (activeDropIntent) {
-                    GridDropIntent.GROUP_INTO_FOLDER -> {
-                        val title = settings.appDrawerFolders.firstOrNull {
-                            it.id == hoveredFolderId || "folder:${it.id}" == hoveredTargetKey
-                        }?.title
-                        if (hoveredFolderId == "__new__") "Thả để tạo thư mục"
-                        else "Thả vào ${title ?: "thư mục"}"
-                    }
-                    GridDropIntent.CREATE_APP_PAIR_FOLDER -> "Thả để tạo thư mục từ hai ứng dụng"
-                    GridDropIntent.REJECT_APP_PAIR_FOLDER -> "Không thể nhóm ứng dụng trùng hồ sơ"
-                    GridDropIntent.REORDER_SLOT -> "Thả để đổi vị trí"
-                    GridDropIntent.REMOVE_FROM_FOLDER -> "Thả để bỏ khỏi thư mục"
-                    GridDropIntent.DELETE_FOLDER -> "Thả để xóa thư mục"
-                    GridDropIntent.NONE -> "Thả vào thư mục hoặc vị trí mới"
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.color.copy(alpha = 0.24f))
-                        .border(1.dp, accent.color.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = hintText,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(2.dp))
 
             // Grid is the single All Apps surface, including legacy saved List preferences.
@@ -789,6 +775,9 @@ fun AppDrawer(
                             .testTag("app_drawer_grid")
                     ) {
                         items(gridEntries, key = { it.key }) { entry ->
+                            DisposableEffect(entry.key, gridItemBounds) {
+                                onDispose { gridItemBounds.remove(entry.key) }
+                            }
                             val isBeingDragged = draggingEntry?.key == entry.key
                             val isHoverTarget = hoveredTargetKey == entry.key
                             val isFolderMergeTarget = isHoverTarget && (activeDropIntent == GridDropIntent.GROUP_INTO_FOLDER ||
@@ -818,10 +807,10 @@ fun AppDrawer(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("drawer_app_grid_${entry.key}")
-                                    .scale(targetScale)
                                     .onGloballyPositioned { coords ->
                                         gridItemBounds[entry.key] = coords.boundsInRoot()
                                     }
+                                    .scale(targetScale)
                                     .pointerInput(entry.key, gridEntries.size, selectedFolderId,
                                         settings.appDrawerFolders) {
                                         detectDrawerDragAfterLongPress(
@@ -941,6 +930,47 @@ fun AppDrawer(
                 }
             }
         }
+
+            // Live Drag-and-Drop Action Banner when dragging an app in Grid View
+            AnimatedVisibility(visible = draggingEntry != null,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp).zIndex(45f),
+                enter = fadeIn(), exit = fadeOut()) {
+                val hintText = when (activeDropIntent) {
+                    GridDropIntent.GROUP_INTO_FOLDER -> {
+                        val title = settings.appDrawerFolders.firstOrNull {
+                            it.id == hoveredFolderId || "folder:${it.id}" == hoveredTargetKey
+                        }?.title
+                        if (hoveredFolderId == "__new__") "Thả để tạo thư mục"
+                        else "Thả vào ${title ?: "thư mục"}"
+                    }
+                    GridDropIntent.CREATE_APP_PAIR_FOLDER -> "Thả để tạo thư mục từ hai ứng dụng"
+                    GridDropIntent.REJECT_APP_PAIR_FOLDER -> "Không thể nhóm ứng dụng trùng hồ sơ"
+                    GridDropIntent.REORDER_SLOT -> "Thả để đổi vị trí"
+                    GridDropIntent.REMOVE_FROM_FOLDER -> "Thả để bỏ khỏi thư mục"
+                    GridDropIntent.DELETE_FOLDER -> "Thả để xóa thư mục"
+                    GridDropIntent.NONE -> "Thả vào thư mục hoặc vị trí mới"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xED20242B))
+                        .border(1.dp, accent.color.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = hintText,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
 
         // Floating Dragged App/Folder Ghost Preview during Grid Drag-and-Drop
         draggingEntry?.let { currentDragged ->
