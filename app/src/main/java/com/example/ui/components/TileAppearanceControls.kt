@@ -9,7 +9,14 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -56,13 +63,14 @@ private fun TileIconPosition.label(): String = when (this) {
 @Composable
 internal fun TileIconPositionPicker(
     selected: TileIconPosition?, allowInherit: Boolean, accentColor: Color,
+    contentColor: Color = Color.White,
     onSelect: (TileIconPosition?) -> Unit
 ) {
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (allowInherit) {
-            AppearanceChoice("Theo mặc định", selected == null, accentColor, "icon_position_inherit") { onSelect(null) }
+            AppearanceChoice("Theo mặc định", selected == null, accentColor, "icon_position_inherit", contentColor) { onSelect(null) }
         }
-        AppearanceChoice("Bố cục gốc", selected == TileIconPosition.ORIGINAL, accentColor, "icon_position_original") {
+        AppearanceChoice("Bố cục gốc", selected == TileIconPosition.ORIGINAL, accentColor, "icon_position_original", contentColor) {
             onSelect(TileIconPosition.ORIGINAL)
         }
         TileIconPosition.entries.filter { it != TileIconPosition.ORIGINAL }.chunked(3).forEach { row ->
@@ -71,16 +79,16 @@ internal fun TileIconPositionPicker(
                     val active = selected == value
                     Box(
                         Modifier.weight(1f).height(48.dp)
-                            .background(if (active) accentColor.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.05f), RoundedCornerShape(8.dp))
-                            .border(1.dp, if (active) accentColor else Color.White.copy(alpha = 0.20f), RoundedCornerShape(8.dp))
+                            .background(if (active) accentColor.copy(alpha = 0.30f) else contentColor.copy(alpha = 0.05f), RoundedCornerShape(8.dp))
+                            .border(1.dp, if (active) accentColor else contentColor.copy(alpha = 0.20f), RoundedCornerShape(8.dp))
                             .selectable(selected = active, role = Role.RadioButton) { onSelect(value) }
                             .semantics { contentDescription = value.label() }
                             .testTag("icon_position_" + value.name)
                             .padding(9.dp)
                     ) {
-                        Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(3.dp))) {
+                        Box(Modifier.fillMaxSize().border(1.dp, contentColor.copy(alpha = 0.35f), RoundedCornerShape(3.dp))) {
                             Box(Modifier.align(value.asTileAlignment()).padding(3.dp).size(9.dp)
-                                .background(if (active) accentColor else Color.White, CircleShape))
+                                .background(if (active) accentColor else contentColor, CircleShape))
                         }
                     }
                 }
@@ -90,75 +98,148 @@ internal fun TileIconPositionPicker(
 }
 
 @Composable
-private fun AppearanceChoice(label: String, active: Boolean, accentColor: Color, tag: String, onClick: () -> Unit) {
+private fun AppearanceChoice(label: String, active: Boolean, accentColor: Color, tag: String, contentColor: Color, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .background(if (active) accentColor.copy(alpha = 0.27f) else Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+            .background(if (active) accentColor.copy(alpha = 0.27f) else contentColor.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
             .selectable(selected = active, role = Role.RadioButton, onClick = onClick)
             .testTag(tag).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart
-    ) { Text(label, color = Color.White, fontSize = 13.sp) }
+    ) { Text(label, color = contentColor, fontSize = 13.sp) }
 }
 
 @Composable
-private fun VisibilityPicker(label: String, selected: Boolean?, accentColor: Color, prefix: String, onSelect: (Boolean?) -> Unit) {
-    Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+private fun VisibilityPicker(label: String, selected: Boolean?, accentColor: Color, prefix: String, contentColor: Color, onSelect: (Boolean?) -> Unit) {
+    Text(label, color = contentColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         listOf(null to "Mặc định", true to "Bật", false to "Tắt").forEach { (value, title) ->
             val active = selected == value
             Box(Modifier.weight(1f).heightIn(min = 48.dp)
-                .background(if (active) accentColor.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                .background(if (active) accentColor.copy(alpha = 0.30f) else contentColor.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
                 .selectable(selected = active, role = Role.RadioButton) { onSelect(value) }
                 .semantics { contentDescription = "$label: $title" }
                 .testTag(prefix + "_" + value.toString()), contentAlignment = Alignment.Center) {
-                Text(title, color = Color.White, fontSize = 12.sp)
+                Text(title, color = contentColor, fontSize = 12.sp)
             }
         }
     }
 }
 
+internal data class TileAppearanceDraft(
+    val position: TileIconPosition? = null,
+    val background: Boolean? = null,
+    val border: Boolean? = null
+) {
+    companion object {
+        fun fromTile(tile: TileEntity) = TileAppearanceDraft(
+            TileIconPosition.fromStored(tile.iconPositionOverride),
+            tile.showTileBackgroundOverride,
+            tile.showTileBorderOverride
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TileAppearanceDialog(
     tile: TileEntity, settings: LauncherSettings, accentColor: Color,
     onDismiss: () -> Unit, onSave: (TileIconPosition?, Boolean?, Boolean?) -> Unit
 ) {
     val hasIcon = !tile.hasBoundOrLinkedWidget() && tile.tileType != TileType.CLOCK_CALENDAR && tile.tileType != TileType.SMART_FOLDER
-    var position by remember(tile.id) { mutableStateOf(TileIconPosition.fromStored(tile.iconPositionOverride)) }
-    var background by remember(tile.id) { mutableStateOf(tile.showTileBackgroundOverride) }
-    var border by remember(tile.id) { mutableStateOf(tile.showTileBorderOverride) }
-    val resolved = position ?: settings.defaultTileIconPosition
-    AlertDialog(
+    var draft by remember(tile.id) { mutableStateOf(TileAppearanceDraft.fromTile(tile)) }
+    val resolved = draft.position ?: settings.defaultTileIconPosition
+    val dark = settings.isDarkTheme
+    val surface = if (dark) Color(0xFF1C1D22) else Color(0xFFF8F8FA)
+    val primary = if (dark) Color(0xFFF3F3F6) else Color(0xFF202124)
+    val secondary = primary.copy(alpha = 0.70f)
+    val selectionColor = if (dark) Color(0xFFA0CFFF) else Color(0xFF145DA8)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollLimit = (LocalConfiguration.current.screenHeightDp * 0.58f).dp
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF202127),
-        title = { Text("Giao diện ô", color = Color.White) },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().height(96.dp).background(Color(0xFF393D52), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(84.dp)
-                        .background(if (background != false) accentColor.copy(alpha = 0.65f) else Color.Transparent, RoundedCornerShape(5.dp))
-                        .then(if (border ?: (settings.wp10RevealBorder || settings.miuiGlassBorder))
-                            Modifier.border(1.dp, Color.White.copy(alpha = 0.75f), RoundedCornerShape(5.dp)) else Modifier)
-                        .padding(8.dp)) {
-                        if (hasIcon) {
-                            Box(Modifier.align(resolved.asTileAlignment()).size(20.dp).background(Color.White, RoundedCornerShape(5.dp)))
-                        } else {
-                            Text("Widget", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center))
+        sheetState = sheetState,
+        containerColor = surface,
+        contentColor = primary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp)
+            .testTag("tile_appearance_sheet")) {
+            Text("Giao diện ô", color = primary, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            Text(tile.title, color = secondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(14.dp))
+
+            // Keep only the settings body scrollable; the commit/cancel actions remain visible.
+            Column(Modifier.fillMaxWidth().heightIn(max = scrollLimit)
+                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().background(primary.copy(alpha = 0.045f), RoundedCornerShape(20.dp))
+                    .padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Xem trước", color = secondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                    BoxWithConstraints(Modifier.fillMaxWidth().height(112.dp)
+                        .background(Color(0xFF393D52), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                        val ratio = (tile.effectiveSpanX(8).toFloat() / tile.effectiveSpanY().coerceAtLeast(1)).coerceIn(0.35f, 4f)
+                        val previewWidth = minOf((maxWidth - 20.dp).coerceAtLeast(24.dp), 192.dp, 92.dp * ratio)
+                        val previewHeight = (previewWidth / ratio).coerceIn(20.dp, 92.dp)
+                        val previewShape = RoundedCornerShape(settings.tileCornerRadiusDp.coerceIn(0, 24).dp)
+                        Box(Modifier.size(previewWidth, previewHeight)
+                            .background(if (draft.background != false) accentColor.copy(alpha = 0.65f) else Color.Transparent, previewShape)
+                            .then(if (draft.border ?: (settings.wp10RevealBorder || settings.miuiGlassBorder))
+                                Modifier.border(1.dp, Color.White.copy(alpha = 0.75f), previewShape) else Modifier)
+                            .padding(5.dp)) {
+                            if (hasIcon) {
+                                Box(Modifier.align(resolved.asTileAlignment()).size(18.dp).background(Color.White, RoundedCornerShape(5.dp)))
+                            } else {
+                                Text(if (tile.tileType == TileType.SMART_FOLDER) "Nhóm" else "Tiện ích", color = Color.White,
+                                    fontSize = 11.sp, maxLines = 1, modifier = Modifier.align(Alignment.Center))
+                            }
                         }
                     }
                 }
                 if (hasIcon) {
-                    Text("Vị trí icon", fontWeight = FontWeight.SemiBold, color = Color.White)
-                    TileIconPositionPicker(position, true, accentColor) { position = it }
+                    Column(Modifier.fillMaxWidth().background(primary.copy(alpha = 0.045f), RoundedCornerShape(20.dp))
+                        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Vị trí icon", fontWeight = FontWeight.SemiBold, color = primary, fontSize = 15.sp)
+                        Text(if (draft.position == null) "Theo mặc định · " + resolved.label() else resolved.label(),
+                            fontSize = 12.sp, color = secondary)
+                        TileIconPositionPicker(draft.position, true, selectionColor, primary) {
+                            draft = draft.copy(position = it)
+                        }
+                    }
                 } else {
-                    Text("Nội dung bên trong tiện ích do ứng dụng cung cấp quản lý.", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                    Text(if (tile.tileType == TileType.SMART_FOLDER) "Các ô trong nhóm giữ giao diện riêng."
+                        else "Nội dung bên trong tiện ích do ứng dụng cung cấp quản lý.",
+                        color = secondary, fontSize = 12.sp)
                 }
-                VisibilityPicker("Hiển thị nền", background, accentColor, "tile_background") { background = it }
-                VisibilityPicker("Hiển thị viền", border, accentColor, "tile_border") { border = it }
-                TextButton(onClick = { position = null; background = null; border = null },
-                    modifier = Modifier.testTag("tile_appearance_reset")) { Text("Khôi phục mặc định", color = accentColor) }
+
+                Column(Modifier.fillMaxWidth().background(primary.copy(alpha = 0.045f), RoundedCornerShape(20.dp))
+                    .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VisibilityPicker("Hiển thị nền", draft.background, selectionColor, "tile_background", primary) {
+                        draft = draft.copy(background = it)
+                    }
+                    Text("Tắt nền của launcher để tránh hai lớp nền trên tiện ích.", fontSize = 12.sp, color = secondary)
+                    HorizontalDivider(color = primary.copy(alpha = 0.10f))
+                    VisibilityPicker("Hiển thị viền", draft.border, selectionColor, "tile_border", primary) {
+                        draft = draft.copy(border = it)
+                    }
+                }
+                TextButton(onClick = { draft = TileAppearanceDraft() },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("tile_appearance_reset")) {
+                    Text("Khôi phục mặc định", color = selectionColor)
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { onSave(position, background, border) },
-            modifier = Modifier.testTag("tile_appearance_save")) { Text("Lưu", color = accentColor) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy", color = Color.White) } }
-    )
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag("tile_appearance_cancel")) {
+                    Text("Hủy", color = primary)
+                }
+                Button(onClick = { onSave(draft.position, draft.background, draft.border) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tile_appearance_save"),
+                    shape = RoundedCornerShape(24.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = surface)) {
+                    Text("Lưu")
+                }
+            }
+        }
+    }
 }
