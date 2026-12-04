@@ -1254,7 +1254,8 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                             )
                         },
                         onMutateSettings = { transform -> viewModel.mutateSettings(transform) },
-                        onEnterEditMode = { viewModel.enterEditMode() }
+                        onEnterEditMode = { viewModel.enterEditMode() },
+                        onOpenDrawerSettings = { viewModel.openSettings() }
                     )
                 }
             }

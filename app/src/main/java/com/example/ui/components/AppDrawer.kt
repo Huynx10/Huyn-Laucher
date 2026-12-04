@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -67,6 +70,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
@@ -88,12 +92,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +131,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -253,6 +261,7 @@ fun AppDrawer(
     onPinWidgetToPage: (WidgetProviderItem, String) -> Unit = { _, _ -> },
     onMutateSettings: ((LauncherSettings) -> LauncherSettings) -> LauncherSettings,
     onEnterEditMode: () -> Unit = {},
+    onOpenDrawerSettings: () -> Unit = onEnterEditMode,
     // The parent pager keeps this session alive when a Lazy source is disposed.
     onAppDragStart: (AppItem, Offset) -> Unit = { _, _ -> },
     onAppDragEnd: (AppItem) -> Boolean = { false },
@@ -269,6 +278,7 @@ fun AppDrawer(
     var isAndroidSearchMode by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedAppForMenu by remember { mutableStateOf<AppItem?>(null) }
+    var menuAnchor by remember { mutableStateOf(Offset.Zero) }
     var legacyFolderChoicePackage by remember { mutableStateOf<String?>(null) }
     var activeFolderDialog by remember { mutableStateOf<AppFolder?>(null) }
 
@@ -762,7 +772,11 @@ fun AppDrawer(
                                                     if (movedDistanceDp < 14.dp) {
                                                         // Short hold without dragging opens quick actions for the app or folder
                                                         when (entry) {
-                                                            is GridDrawerEntry.AppEntry -> selectedAppForMenu = entry.app
+                                                            is GridDrawerEntry.AppEntry -> {
+                                                                val bounds = gridItemBounds[entry.key]
+                                                                menuAnchor = (bounds?.center ?: dragFingerRootPos) - rootBoxPosition
+                                                                selectedAppForMenu = entry.app
+                                                            }
                                                             is GridDrawerEntry.FolderEntry -> activeFolderDialog = entry.folder
                                                         }
                                                     } else {
@@ -901,7 +915,7 @@ fun AppDrawer(
                 OneUiDrawerBottomBar(
                     sortOrder = settings.allAppsSortOrder,
                     onSortOrder = { order -> onMutateSettings { latest -> latest.copy(allAppsSortOrder = order) } },
-                    onSettings = onEnterEditMode,
+                    onSettings = onOpenDrawerSettings,
                     onOpenSearch = { openLocalSearch() },
                     onOpenNativeFinder = { openLocalSearch(); openNativeFinder() }
                 )
@@ -1016,27 +1030,31 @@ fun AppDrawer(
             }
         }
 
-        // Folder Content Popup Sheet (Open folder, launch apps, rename folder, add/remove apps)
+        // Galaxy-style centered folder surface; browsing and management are separate.
         activeFolderDialog?.let { currentFolder ->
             val freshFolder = settings.appDrawerFolders.find { it.id == currentFolder.id } ?: currentFolder
             val folderApps = freshFolder.appPackages.mapNotNull { pkg ->
                 LauncherIdentityPolicy.legacyFolderSlot(pkg, categorizedApps)
             }
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            var editingFolder by remember(freshFolder.id) { mutableStateOf(false) }
             var folderTitleText by remember(freshFolder.id) { mutableStateOf(freshFolder.title) }
             var showAddAppsList by remember(freshFolder.id) { mutableStateOf(false) }
             var addAppsQuery by remember(freshFolder.id) { mutableStateOf("") }
 
-            ModalBottomSheet(
-                onDismissRequest = { activeFolderDialog = null },
-                sheetState = sheetState,
-                containerColor = Color(0xFF141821),
-                contentColor = Color.White
-            ) {
+            Dialog(onDismissRequest = { activeFolderDialog = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                val maxFolderHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
+                Surface(
+                    modifier = Modifier.fillMaxWidth(0.90f).widthIn(max = 420.dp)
+                        .heightIn(max = maxFolderHeight).testTag("drawer_folder_dialog"),
+                    shape = RoundedCornerShape(30.dp),
+                    color = Color(0xF52D3035), contentColor = Color.White
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -1044,7 +1062,7 @@ fun AppDrawer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        OutlinedTextField(
+                        if (editingFolder) OutlinedTextField(
                             value = folderTitleText,
                             onValueChange = { newTitle ->
                                 folderTitleText = newTitle
@@ -1063,9 +1081,18 @@ fun AppDrawer(
                                 unfocusedBorderColor = Color.White.copy(alpha = 0.2f)
                             ),
                             modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        IconButton(
+                        ) else {
+                            Text(freshFolder.title.ifBlank { "Thư mục" }, color = Color.White,
+                                fontSize = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                        IconButton(onClick = { editingFolder = !editingFolder },
+                            modifier = Modifier.testTag("drawer_folder_edit")) {
+                            Icon(if (editingFolder) Icons.Default.Check else Icons.Default.Edit,
+                                contentDescription = if (editingFolder) "Xong" else "Chỉnh sửa thư mục",
+                                tint = Color.White)
+                        }
+                        if (editingFolder) IconButton(
                             onClick = {
                                 // Dissolve folder (ungroup apps back to grid)
                                 onMutateSettings { latest -> latest.copy(
@@ -1086,12 +1113,12 @@ fun AppDrawer(
                     }
 
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
+                        columns = GridCells.Fixed(3),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .height(((folderApps.size + 1 + 2) / 3).coerceIn(1, 3) * 104.dp)
                     ) {
                         items(folderApps, key = { it.drawerKey }) { memberApp ->
                             Box(modifier = Modifier.fillMaxWidth()) {
@@ -1101,11 +1128,13 @@ fun AppDrawer(
                                     cornerRadiusDp = settings.tileCornerRadiusDp,
                                     useRealAppIcons = settings.useRealAppIcons,
                                     onClick = {
-                                        activeFolderDialog = null
-                                        launchDrawerApp(memberApp)
+                                        if (!editingFolder) {
+                                            activeFolderDialog = null
+                                            launchDrawerApp(memberApp)
+                                        }
                                     }
                                 )
-                                Box(
+                                if (editingFolder) Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .size(48.dp)
@@ -1189,6 +1218,7 @@ fun AppDrawer(
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+                }
             }
         }
 
@@ -1213,24 +1243,21 @@ fun AppDrawer(
             )
         }
 
-        // One compact action sheet for both list and grid. Grouping happens by dragging
-        // into an existing folder; app removal here always uses Android's own UI.
+        // Anchor the compact action menu to the held icon; platform popup clamps to screen.
         selectedAppForMenu?.let { app ->
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val defaultHomeId = homePages.firstOrNull { it.id == settings.defaultHomePageId }?.id
                 ?: homePages.firstOrNull()?.id ?: "page_home_1"
-            ModalBottomSheet(
-                onDismissRequest = { selectedAppForMenu = null },
-                sheetState = sheetState,
-                containerColor = Color(0xFF1A1B20),
-                contentColor = Color.White
-            ) {
+            Box(Modifier.offset {
+                IntOffset(menuAnchor.x.roundToInt(), menuAnchor.y.roundToInt())
+            }.size(1.dp)) {
+              MaterialTheme(colorScheme = darkColorScheme(surface = Color(0xFF2A2B30))) {
+                DropdownMenu(expanded = true, onDismissRequest = { selectedAppForMenu = null }) {
                 Column(
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.widthIn(min = 210.dp, max = 260.dp)
                         .testTag("drawer_app_actions")
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
-                    Text(app.label, color = Color.White, fontSize = 19.sp,
+                    Text(app.label, color = Color.White, fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(12.dp))
@@ -1266,8 +1293,10 @@ fun AppDrawer(
                             selectedAppForMenu = null
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(4.dp))
                 }
+                }
+              }
             }
         }
     }
