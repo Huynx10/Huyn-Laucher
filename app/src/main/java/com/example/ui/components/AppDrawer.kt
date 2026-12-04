@@ -321,10 +321,13 @@ fun AppDrawer(
     }
 
     fun launchFinder(query: String) {
+        // Prepare local search even if Android accepts a Samsung intent but the OEM
+        // activity immediately closes. Returning to Huyn must never leave a dead search button.
+        selectedFolderId = null
+        searchQuery = query
+        isAndroidSearchMode = true
         if (!launchSamsungFinder(context, query)) {
-            isAndroidSearchMode = true
-            selectedFolderId = null
-            Toast.makeText(context, "Không mở được Finder; tìm ứng dụng tại đây", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Finder chưa khả dụng. Tìm ứng dụng tại đây.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -401,7 +404,7 @@ fun AppDrawer(
     ) {
         if (selectedFolderId != null) {
             processedApps.map { GridDrawerEntry.AppEntry(it) }
-        } else if (isAndroidSearchMode && searchQuery.isNotBlank()) {
+        } else if (isAndroidSearchMode) {
             // During active text search, show matching apps directly for fast launching
             processedApps.map { GridDrawerEntry.AppEntry(it) }
         } else {

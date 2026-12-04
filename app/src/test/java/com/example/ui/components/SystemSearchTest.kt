@@ -113,6 +113,37 @@ class SystemSearchTest {
     }
 
     @Test
+    fun publicOneUiSearchHandlerCanOpenWhenStandaloneFinderIsAbsent() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = samsungSearchIntent(SAMSUNG_HOME_PACKAGE, Intent.ACTION_SEARCH, "Camera")
+        val info = finderResolveInfo(exported = true).apply {
+            activityInfo.packageName = SAMSUNG_HOME_PACKAGE
+            activityInfo.name = "$SAMSUNG_HOME_PACKAGE.PublicSearchFixture"
+        }
+        shadowOf(context.packageManager).setResolveInfosForIntent(intent, listOf(info))
+        assertTrue(launchSamsungFinder(context, "Camera"))
+        val started = shadowOf(context).nextStartedActivity
+        assertEquals(Intent.ACTION_SEARCH, started.action)
+        assertEquals(SAMSUNG_HOME_PACKAGE, started.component?.packageName)
+        assertEquals("Camera", started.getStringExtra(SearchManager.QUERY))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun protectedOneUiSearchHandlerIsNotStarted() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = samsungSearchIntent(SAMSUNG_HOME_PACKAGE, Intent.ACTION_SEARCH, "Camera")
+        val info = finderResolveInfo(exported = true).apply {
+            activityInfo.packageName = SAMSUNG_HOME_PACKAGE
+            activityInfo.name = "$SAMSUNG_HOME_PACKAGE.ProtectedSearchFixture"
+            activityInfo.permission = "com.example.ungranted.FINDER"
+        }
+        shadowOf(context.packageManager).setResolveInfosForIntent(intent, listOf(info))
+        assertFalse(launchSamsungFinder(context, "Camera"))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
     fun finderSearchTargetsSamsungPackageInsteadOfWebProvider() {
         val intent = finderSearchIntent("Máy ảnh")
 
