@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
@@ -77,6 +79,8 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -316,8 +320,11 @@ fun AppDrawer(
         keyboardController?.hide()
         if (!launchSamsungFinder(context, searchQuery)) {
             Toast.makeText(context, "Không mở được Finder Samsung từ launcher này.", Toast.LENGTH_SHORT).show()
-            searchFocusRequester.requestFocus()
-            keyboardController?.show()
+            if (isAndroidSearchMode) {
+                // The search field might be entering composition from the overflow menu.
+                runCatching { searchFocusRequester.requestFocus() }
+                keyboardController?.show()
+            }
         }
     }
 
@@ -624,35 +631,15 @@ fun AppDrawer(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp)
         ) {
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Actions first, followed by user-created folder filters.
-            if (isAndroidSearchMode) {
-                AndroidDefaultSearchBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    accentColor = accent.color,
-                    focusRequester = searchFocusRequester,
-                    onCloseSearch = {
-                        isAndroidSearchMode = false
-                        searchQuery = ""
-                        keyboardController?.hide()
-                    },
-                    onSubmitLocalSearch = { keyboardController?.hide() },
-                    onOpenNativeFinder = { openNativeFinder() }
-                )
-            } else {
-                CleanAppDrawerHeaderBar(onOpenSearchMode = { openLocalSearch() })
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
             // Grid is the single All Apps surface, including legacy saved List preferences.
             val activeCat = AppCategory.ALL
             val inSearch = isAndroidSearchMode
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (processedApps.isEmpty() && gridEntries.isEmpty()) {
                     EmptyCategoryPlaceholder(
                         category = activeCat,
@@ -826,12 +813,33 @@ fun AppDrawer(
                     }
                 }
             }
+            // Bottom search remains reachable without shifting drag targets.
+            if (isAndroidSearchMode) {
+                AndroidDefaultSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    accentColor = accent.color,
+                    focusRequester = searchFocusRequester,
+                    onCloseSearch = {
+                        isAndroidSearchMode = false
+                        searchQuery = ""
+                        keyboardController?.hide()
+                    },
+                    onSubmitLocalSearch = { keyboardController?.hide() },
+                    onOpenNativeFinder = { openNativeFinder() }
+                )
+            } else {
+                OneUiDrawerBottomBar(onOpenSearch = { openLocalSearch() }, onOpenNativeFinder = { openLocalSearch(); openNativeFinder() })
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
         }
 
             // Live Drag-and-Drop Action Banner when dragging an app in Grid View
             AnimatedVisibility(visible = draggingEntry != null,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp).zIndex(45f),
+                    .padding(horizontal = 20.dp).padding(bottom = 72.dp).zIndex(45f),
                 enter = fadeIn(), exit = fadeOut()) {
                 val hintText = when (activeDropIntent) {
                     GridDropIntent.GROUP_INTO_FOLDER -> {
@@ -1190,18 +1198,36 @@ fun AppDrawer(
     }
 }
 
-/** Single header: folders live in the app grid, never in a second filter bar. */
+/** Bottom search pill follows the recent Galaxy Apps screen layout. */
 @Composable
-private fun CleanAppDrawerHeaderBar(onOpenSearchMode: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-        .testTag("app_drawer_header"), verticalAlignment = Alignment.CenterVertically) {
-        Text("Ứng dụng", color = Color.White, fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Box(modifier = Modifier.size(48.dp).clip(CircleShape)
-            .clickable { onOpenSearchMode() }.testTag("app_search_button"),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Search, contentDescription = "Tìm ứng dụng", tint = Color.White,
+private fun OneUiDrawerBottomBar(
+    onOpenSearch: () -> Unit,
+    onOpenNativeFinder: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(52.dp)
+        .clip(RoundedCornerShape(28.dp))
+        .background(Color(0xDD303034))
+        .testTag("app_drawer_bottom_bar"),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).height(52.dp).clickable { onOpenSearch() }
+            .testTag("app_search_button").padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Tìm kiếm", color = Color.White.copy(alpha = 0.82f), fontSize = 15.sp)
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("drawer_more_options")) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Tùy chọn", tint = Color.White)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("Finder Samsung") }, onClick = {
+                    menuOpen = false
+                    onOpenNativeFinder()
+                })
+            }
         }
     }
 }
@@ -1468,7 +1494,7 @@ private fun AppGridCell(
 }
 
 /**
- * Clean 2x2 Mini-Icon Folder Grid Cell in Grid View (created when dragging one app onto another).
+ * Neutral 3x3 folder preview, independent of Home tile styling.
  */
 @Composable
 private fun AppFolderGridCell(
@@ -1499,25 +1525,24 @@ private fun AppFolderGridCell(
         Box(
             modifier = Modifier
                 .size(54.dp)
-                .clip(RoundedCornerShape(cornerRadiusDp.coerceAtLeast(12).dp))
-                .background(Color.White.copy(alpha = 0.14f))
-                .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(cornerRadiusDp.coerceAtLeast(12).dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White.copy(alpha = 0.20f))
                 .padding(6.dp)
         ) {
-            val previewApps = memberApps.take(4)
+            val previewApps = memberApps.take(9)
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                for (rowIdx in 0..1) {
+                for (rowIdx in 0..2) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        for (colIdx in 0..1) {
-                            val itemIdx = rowIdx * 2 + colIdx
+                        for (colIdx in 0..2) {
+                            val itemIdx = rowIdx * 3 + colIdx
                             val app = previewApps.getOrNull(itemIdx)
                             Box(
                                 modifier = Modifier
@@ -1525,8 +1550,8 @@ private fun AppFolderGridCell(
                                     .aspectRatio(1f)
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(
-                                        if (app != null) accentColor.copy(alpha = 0.85f)
-                                        else Color.White.copy(alpha = 0.06f)
+                                        if (app != null) Color.Transparent
+                                        else Color.Transparent
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1536,7 +1561,7 @@ private fun AppFolderGridCell(
                                         Image(
                                             bitmap = bmp,
                                             contentDescription = app.label,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
                                         Text(
