@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -229,9 +228,7 @@ private enum class GridDropIntent {
     GROUP_INTO_FOLDER,
     CREATE_APP_PAIR_FOLDER,
     REJECT_APP_PAIR_FOLDER,
-    REORDER_SLOT,
-    REMOVE_FROM_FOLDER,
-    DELETE_FOLDER
+    REORDER_SLOT
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -262,7 +259,6 @@ fun AppDrawer(
 
     var isAndroidSearchMode by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFolderId by remember { mutableStateOf<String?>(null) }
     var selectedAppForMenu by remember { mutableStateOf<AppItem?>(null) }
     var legacyFolderChoicePackage by remember { mutableStateOf<String?>(null) }
     var activeFolderDialog by remember { mutableStateOf<AppFolder?>(null) }
@@ -272,23 +268,15 @@ fun AppDrawer(
 
     // Bounds tracking for Grid View drag-and-drop grouping & reordering (plain maps so scrolling never triggers snapshot state writes)
     var rootBoxPosition by remember { mutableStateOf(Offset.Zero) }
-    val gridItemBounds = remember(selectedFolderId) { mutableMapOf<String, Rect>() }
-    val folderTabBounds = remember(selectedFolderId, settings.appDrawerFolders) { mutableMapOf<String, Rect>() }
+    val gridItemBounds = remember(isAndroidSearchMode) { mutableMapOf<String, Rect>() }
 
     var draggingEntry by remember { mutableStateOf<GridDrawerEntry?>(null) }
     var dragFingerRootPos by remember { mutableStateOf(Offset.Zero) }
     var dragTotalDistancePx by remember { mutableStateOf(0f) }
     var hoveredTargetKey by remember { mutableStateOf<String?>(null) }
-    var hoveredFolderId by remember { mutableStateOf<String?>(null) }
     var activeDropIntent by remember { mutableStateOf(GridDropIntent.NONE) }
     var hoveredCenterKey by remember { mutableStateOf<String?>(null) }
     var centerHoverSinceMs by remember { mutableStateOf(0L) }
-
-    LaunchedEffect(selectedFolderId, settings.appDrawerFolders) {
-        if (selectedFolderId != null && settings.appDrawerFolders.none { it.id == selectedFolderId }) {
-            selectedFolderId = null
-        }
-    }
 
     BackHandler(enabled = isAndroidSearchMode || draggingEntry != null || activeFolderDialog != null) {
         when {
@@ -298,7 +286,6 @@ fun AppDrawer(
                 hoveredCenterKey = null
                 centerHoverSinceMs = 0L
                 hoveredTargetKey = null
-                hoveredFolderId = null
                 activeDropIntent = GridDropIntent.NONE
             }
             activeFolderDialog != null -> activeFolderDialog = null
@@ -319,14 +306,18 @@ fun AppDrawer(
         }
     }
 
-    fun launchFinder(query: String) {
-        // Prepare local search even if Android accepts a Samsung intent but the OEM
-        // activity immediately closes. Returning to Huyn must never leave a dead search button.
-        selectedFolderId = null
-        searchQuery = query
+    // The primary search is independent of optional Samsung-only capabilities.
+    fun openLocalSearch() {
+        searchQuery = ""
         isAndroidSearchMode = true
-        if (!launchSamsungFinder(context, query)) {
-            Toast.makeText(context, "Finder chưa khả dụng. Tìm ứng dụng tại đây.", Toast.LENGTH_SHORT).show()
+    }
+
+    fun openNativeFinder() {
+        keyboardController?.hide()
+        if (!launchSamsungFinder(context, searchQuery)) {
+            Toast.makeText(context, "Không mở được Finder Samsung từ launcher này.", Toast.LENGTH_SHORT).show()
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
         }
     }
 
@@ -362,27 +353,18 @@ fun AppDrawer(
     val processedApps = remember(
         categorizedApps,
         searchQuery,
-        selectedFolderId,
-        settings.appDrawerFolders,
         settings.allAppsSortOrder
     ) {
-        val selectedFolder = settings.appDrawerFolders.firstOrNull { it.id == selectedFolderId }
-        val folderPackages = selectedFolder?.appPackages?.toSet()
         val filtered = categorizedApps.filter { app ->
             val matchesQuery = searchQuery.isBlank() ||
                 app.label.contains(searchQuery, ignoreCase = true) ||
                 app.packageName.contains(searchQuery, ignoreCase = true) ||
                 app.category.label.contains(searchQuery, ignoreCase = true)
 
-            matchesQuery && (folderPackages == null || app.packageName in folderPackages)
+            matchesQuery
         }
 
-        if (selectedFolder != null) {
-            // Existing manual folder slots are by package, not an arbitrary launcher activity.
-            selectedFolder.appPackages.mapNotNull { pkg ->
-                LauncherIdentityPolicy.legacyFolderSlot(pkg, filtered)
-            }
-        } else when (settings.allAppsSortOrder) {
+        when (settings.allAppsSortOrder) {
             AllAppsSortOrder.NAME_ASC -> filtered.sortedBy { it.label.lowercase(Locale.getDefault()) }
             AllAppsSortOrder.NAME_DESC -> filtered.sortedByDescending { it.label.lowercase(Locale.getDefault()) }
             AllAppsSortOrder.USER_FIRST -> filtered.sortedWith(
@@ -397,13 +379,10 @@ fun AppDrawer(
         categorizedApps,
         settings.appDrawerFolders,
         settings.appDrawerCustomOrder,
-        selectedFolderId,
         searchQuery,
         isAndroidSearchMode
     ) {
-        if (selectedFolderId != null) {
-            processedApps.map { GridDrawerEntry.AppEntry(it) }
-        } else if (isAndroidSearchMode) {
+        if (isAndroidSearchMode) {
             // During active text search, show matching apps directly for fast launching
             processedApps.map { GridDrawerEntry.AppEntry(it) }
         } else {
@@ -448,7 +427,10 @@ fun AppDrawer(
 
     fun createManualFolder(app: AppItem) {
         // Existing folder JSON is package-only. Never silently group multiple targets.
-        if (categorizedApps.count { it.packageName == app.packageName } != 1) return
+        if (categorizedApps.count { it.packageName == app.packageName } != 1) {
+            Toast.makeText(context, "Không thể nhóm ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
+            return
+        }
         val folder = AppFolder(
             id = "folder_${UUID.randomUUID()}",
             title = "Thư mục mới",
@@ -508,13 +490,12 @@ fun AppDrawer(
         }
     }
 
-    fun removeAppFromFolder(app: AppItem) {
-        val sourceFolderId = selectedFolderId ?: return
+    fun removeAppFromFolder(app: AppItem, sourceFolderId: String) {
         if (categorizedApps.count { it.packageName == app.packageName } != 1) {
             Toast.makeText(context, "Không thể thay đổi ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
             return
         }
-        onMutateSettings { latest ->
+        val updatedSettings = onMutateSettings { latest ->
             val updated = latest.appDrawerFolders.mapNotNull { folder ->
                 if (folder.id != sourceFolderId || app.packageName !in folder.appPackages) folder else {
                     val remaining = folder.appPackages.filterNot { it == app.packageName }
@@ -525,31 +506,11 @@ fun AppDrawer(
             latest.copy(appDrawerFolders = updated, appDrawerCustomOrder =
                 latest.appDrawerCustomOrder.filter { !it.startsWith("folder:") || it in validFolderKeys })
         }
+        if (updatedSettings.appDrawerFolders.none { it.id == sourceFolderId }) activeFolderDialog = null
     }
 
     fun reorderGridEntries(fromKey: String, toKey: String) {
         if (fromKey == toKey) return
-        if (selectedFolderId != null) {
-            val fromPkg = (gridEntries.firstOrNull { it.key == fromKey } as? GridDrawerEntry.AppEntry)
-                ?.app?.packageName ?: fromKey.removePrefix("app:")
-            val toPkg = (gridEntries.firstOrNull { it.key == toKey } as? GridDrawerEntry.AppEntry)
-                ?.app?.packageName ?: toKey.removePrefix("app:")
-            onMutateSettings { latest ->
-                val updated = latest.appDrawerFolders.map { folder ->
-                    if (folder.id != selectedFolderId) folder else {
-                        val packages = folder.appPackages.toMutableList()
-                        val fromIndex = packages.indexOf(fromPkg)
-                        val toIndex = packages.indexOf(toPkg)
-                        if (fromIndex >= 0 && toIndex >= 0) {
-                            packages.add(toIndex, packages.removeAt(fromIndex))
-                        }
-                        folder.copy(appPackages = packages)
-                    }
-                }
-                latest.copy(appDrawerFolders = updated)
-            }
-            return
-        }
         onMutateSettings { latest ->
             val currentKeys = (latest.appDrawerCustomOrder + gridEntries.map { it.key }).distinct().toMutableList()
             val fromIdx = currentKeys.indexOf(fromKey)
@@ -567,39 +528,16 @@ fun AppDrawer(
         if (isAndroidSearchMode) {
             hoveredCenterKey = null
             centerHoverSinceMs = 0L
-            hoveredFolderId = null
             hoveredTargetKey = null
             activeDropIntent = GridDropIntent.NONE
             return
         }
-        if (dragged is GridDrawerEntry.AppEntry || dragged is GridDrawerEntry.FolderEntry) {
-            val folderTarget = folderTabBounds.entries.firstOrNull { (id, rect) ->
-                when (dragged) {
-                    is GridDrawerEntry.AppEntry -> id != "__delete__" &&
-                        (id != "__remove__" || selectedFolderId != null) && rect.contains(fingerRootPos)
-                    is GridDrawerEntry.FolderEntry -> id == "__delete__" && rect.contains(fingerRootPos)
-                }
-            }?.key
-            if (folderTarget != null) {
-                hoveredCenterKey = null
-                centerHoverSinceMs = 0L
-                hoveredFolderId = folderTarget
-                hoveredTargetKey = null
-                activeDropIntent = when (folderTarget) {
-                    "__remove__" -> GridDropIntent.REMOVE_FROM_FOLDER
-                    "__delete__" -> GridDropIntent.DELETE_FOLDER
-                    else -> GridDropIntent.GROUP_INTO_FOLDER
-                }
-                return
-            }
-        }
-        hoveredFolderId = null
         val hitEntry = gridItemBounds.entries.firstOrNull { (key, rect) ->
             key != dragged.key && rect.contains(fingerRootPos) && gridEntries.any { it.key == key }
         }
         hoveredTargetKey = hitEntry?.key
         val targetApp = gridEntries.firstOrNull { it.key == hitEntry?.key } as? GridDrawerEntry.AppEntry
-        val rootGrid = selectedFolderId == null && !isAndroidSearchMode
+        val rootGrid = !isAndroidSearchMode
         val inCenter = hitEntry?.value?.let { DrawerFolderMergePolicy.inMergeCenter(it, fingerRootPos) } == true
         val centerCandidate = if (rootGrid && dragged is GridDrawerEntry.AppEntry &&
             targetApp != null && inCenter) hitEntry?.key else null
@@ -643,9 +581,8 @@ fun AppDrawer(
         val app = (dragged as? GridDrawerEntry.AppEntry)?.app
         when (activeDropIntent) {
             GridDropIntent.GROUP_INTO_FOLDER -> if (app != null) {
-                val folderId = hoveredFolderId ?: hoveredTargetKey?.removePrefix("folder:")
-                if (folderId == "__new__") createManualFolder(app)
-                else if (folderId != null) addAppToExistingFolder(app, folderId)
+                val folderId = hoveredTargetKey?.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
+                if (folderId != null) addAppToExistingFolder(app, folderId)
             }
             GridDropIntent.CREATE_APP_PAIR_FOLDER -> if (app != null) {
                 val target = gridEntries.firstOrNull { it.key == hoveredTargetKey }
@@ -654,15 +591,6 @@ fun AppDrawer(
             }
             GridDropIntent.REJECT_APP_PAIR_FOLDER -> {
                 Toast.makeText(context, "Không thể nhóm ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
-            }
-            GridDropIntent.REMOVE_FROM_FOLDER -> if (app != null && selectedFolderId != null) {
-                removeAppFromFolder(app)
-            }
-            GridDropIntent.DELETE_FOLDER -> if (dragged is GridDrawerEntry.FolderEntry) {
-                onMutateSettings { latest -> latest.copy(
-                    appDrawerFolders = latest.appDrawerFolders.filterNot { it.id == dragged.folder.id },
-                    appDrawerCustomOrder = latest.appDrawerCustomOrder.filterNot { it == dragged.key }
-                ) }
             }
             GridDropIntent.REORDER_SLOT -> hoveredTargetKey?.let { target ->
                 reorderGridEntries(dragged.key, target)
@@ -712,33 +640,11 @@ fun AppDrawer(
                         searchQuery = ""
                         keyboardController?.hide()
                     },
-                    onSubmitLocalSearch = { keyboardController?.hide() }
+                    onSubmitLocalSearch = { keyboardController?.hide() },
+                    onOpenNativeFinder = { openNativeFinder() }
                 )
             } else {
-                CleanAppDrawerHeaderBar(
-                    folders = settings.appDrawerFolders,
-                    selectedFolderId = selectedFolderId,
-                    accentColor = accent.color,
-                    hoveredFolderId = hoveredFolderId,
-                    showRemoveTarget = draggingEntry is GridDrawerEntry.AppEntry && selectedFolderId != null,
-                    showDeleteTarget = draggingEntry is GridDrawerEntry.FolderEntry,
-                    onSelectFolder = { id ->
-                        if (id == "__new__") {
-                            val folder = AppFolder("folder_${UUID.randomUUID()}",
-                                "Thư mục mới", emptyList(), AppCategory.ALL,
-                                settings.appDrawerFolders.size)
-                            onMutateSettings { latest -> latest.copy(
-                                appDrawerFolders = latest.appDrawerFolders +
-                                    folder.copy(orderIndex = latest.appDrawerFolders.size)
-                            ) }
-                            activeFolderDialog = folder
-                        } else selectedFolderId = id
-                    },
-                    onFolderTabPositioned = { id, rect ->
-                        folderTabBounds[id] = rect
-                    },
-                    onOpenSearchMode = { launchFinder("") }
-                )
+                CleanAppDrawerHeaderBar(onOpenSearchMode = { openLocalSearch() })
             }
 
             Spacer(modifier = Modifier.height(2.dp))
@@ -750,17 +656,11 @@ fun AppDrawer(
                 if (processedApps.isEmpty() && gridEntries.isEmpty()) {
                     EmptyCategoryPlaceholder(
                         category = activeCat,
-                        folderTitle = settings.appDrawerFolders.firstOrNull { it.id == selectedFolderId }?.title,
+                        folderTitle = null,
                         searchQuery = searchQuery,
                         isAndroidSearchMode = inSearch,
                         accentColor = accent.color,
-                        onResetFilter = {
-                            if (searchQuery.isNotBlank()) {
-                                searchQuery = ""
-                            } else {
-                                selectedFolderId = null
-                            }
-                        }
+                        onResetFilter = { searchQuery = "" }
                     )
                 } else {
                     // Clean Grid View with Long-Press Drag & Drop Grouping + Empty Space Long-Press for Settings Mode
@@ -811,7 +711,7 @@ fun AppDrawer(
                                         gridItemBounds[entry.key] = coords.boundsInRoot()
                                     }
                                     .scale(targetScale)
-                                    .pointerInput(entry.key, gridEntries.size, selectedFolderId,
+                                    .pointerInput(entry.key, gridEntries.size, isAndroidSearchMode,
                                         settings.appDrawerFolders) {
                                         detectDrawerDragAfterLongPress(
                                             onStart = { startOffset ->
@@ -833,7 +733,6 @@ fun AppDrawer(
                                                     onAppDragStart(entry.app, dragFingerRootPos)
                                                 }
                                                 hoveredTargetKey = null
-                                                hoveredFolderId = null
                                                 activeDropIntent = GridDropIntent.NONE
                                             },
                                             onMove = { dragAmount ->
@@ -861,7 +760,6 @@ fun AppDrawer(
                                                 hoveredCenterKey = null
                                                 centerHoverSinceMs = 0L
                                                 hoveredTargetKey = null
-                                                hoveredFolderId = null
                                                 activeDropIntent = GridDropIntent.NONE
                                             },
                                             onCancel = {
@@ -872,7 +770,6 @@ fun AppDrawer(
                                                 hoveredCenterKey = null
                                                 centerHoverSinceMs = 0L
                                                 hoveredTargetKey = null
-                                                hoveredFolderId = null
                                                 activeDropIntent = GridDropIntent.NONE
                                             }
                                         )
@@ -939,16 +836,13 @@ fun AppDrawer(
                 val hintText = when (activeDropIntent) {
                     GridDropIntent.GROUP_INTO_FOLDER -> {
                         val title = settings.appDrawerFolders.firstOrNull {
-                            it.id == hoveredFolderId || "folder:${it.id}" == hoveredTargetKey
+                            "folder:${it.id}" == hoveredTargetKey
                         }?.title
-                        if (hoveredFolderId == "__new__") "Thả để tạo thư mục"
-                        else "Thả vào ${title ?: "thư mục"}"
+                        "Thả vào ${title ?: "thư mục"}"
                     }
                     GridDropIntent.CREATE_APP_PAIR_FOLDER -> "Thả để tạo thư mục từ hai ứng dụng"
                     GridDropIntent.REJECT_APP_PAIR_FOLDER -> "Không thể nhóm ứng dụng trùng hồ sơ"
                     GridDropIntent.REORDER_SLOT -> "Thả để đổi vị trí"
-                    GridDropIntent.REMOVE_FROM_FOLDER -> "Thả để bỏ khỏi thư mục"
-                    GridDropIntent.DELETE_FOLDER -> "Thả để xóa thư mục"
                     GridDropIntent.NONE -> "Thả vào thư mục hoặc vị trí mới"
                 }
                 Box(
@@ -1102,7 +996,7 @@ fun AppDrawer(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
-                                contentDescription = "Xóa thư mục; ứng dụng vẫn còn trong Tất cả",
+                                contentDescription = "Tách thư mục; ứng dụng vẫn còn trong lưới",
                                 tint = Color(0xFFFF6B6B)
                             )
                         }
@@ -1135,20 +1029,7 @@ fun AppDrawer(
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.72f))
                                         .clickable {
-                                            val updatedSettings = onMutateSettings { latest ->
-                                                val updatedFolders = latest.appDrawerFolders.mapNotNull { folder ->
-                                                    if (folder.id != freshFolder.id) folder else {
-                                                        val remaining = folder.appPackages.filterNot {
-                                                            it == memberApp.packageName
-                                                        }
-                                                        if (remaining.isEmpty()) null else folder.copy(appPackages = remaining)
-                                                    }
-                                                }
-                                                latest.copy(appDrawerFolders = updatedFolders)
-                                            }
-                                            if (updatedSettings.appDrawerFolders.none { it.id == freshFolder.id }) {
-                                                activeFolderDialog = null
-                                            }
+                                            removeAppFromFolder(memberApp, freshFolder.id)
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1277,6 +1158,10 @@ fun AppDrawer(
                         else Toast.makeText(context, "Hãy chọn ứng dụng cụ thể trong Tất cả ứng dụng.", Toast.LENGTH_SHORT).show()
                         selectedAppForMenu = null
                     }
+                    MenuActionRow(Icons.Default.Folder, "Tạo thư mục", accent.color) {
+                        selectedAppForMenu = null
+                        createManualFolder(app)
+                    }
                     MenuActionRow(Icons.Default.Info, "Thông tin ứng dụng", Color.White) {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.fromParts("package", app.packageName, null)
@@ -1305,100 +1190,24 @@ fun AppDrawer(
     }
 }
 
-/**
- * Grid-only app drawer controls with Search on the first row.
- * Optional category filter chips sit BELOW. Keep their measured bounds for grid drag grouping.
- */
+/** Single header: folders live in the app grid, never in a second filter bar. */
 @Composable
-private fun CleanAppDrawerHeaderBar(
-    folders: List<AppFolder>,
-    selectedFolderId: String?,
-    accentColor: Color,
-    hoveredFolderId: String?,
-    showRemoveTarget: Boolean,
-    showDeleteTarget: Boolean,
-    onSelectFolder: (String?) -> Unit,
-    onFolderTabPositioned: (String, Rect) -> Unit,
-    onOpenSearchMode: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth().testTag("app_drawer_header")) {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("Ứng dụng", color = Color.White, fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.size(48.dp).clip(CircleShape)
-                .clickable { onOpenSearchMode() }.testTag("app_search_button"),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Search, contentDescription = "Tìm ứng dụng", tint = Color.White,
-                    modifier = Modifier.size(22.dp))
-            }
-        }
-
-        // These are user-created folders, never automatic category assignments.
-        LazyRow(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-            .testTag("app_drawer_folder_bar"),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(end = 6.dp)) {
-            item(key = "all") {
-                FolderFilterChip("Tất cả", selectedFolderId == null, false, accentColor,
-                    onClick = { onSelectFolder(null) })
-            }
-            if (showRemoveTarget) {
-                item(key = "remove_from_folder") {
-                    FolderFilterChip("Bỏ khỏi thư mục", false, hoveredFolderId == "__remove__",
-                        Color(0xFFE81123), onClick = {},
-                        onPositioned = { onFolderTabPositioned("__remove__", it) })
-                }
-            }
-            if (showDeleteTarget) {
-                item(key = "delete_folder") {
-                    FolderFilterChip("Xóa thư mục", false, hoveredFolderId == "__delete__",
-                        Color(0xFFE81123), onClick = {},
-                        onPositioned = { onFolderTabPositioned("__delete__", it) })
-                }
-            }
-            item(key = "new_folder") {
-                FolderFilterChip("+ Thư mục", false, hoveredFolderId == "__new__", accentColor,
-                    onClick = { onSelectFolder("__new__") },
-                    onPositioned = { onFolderTabPositioned("__new__", it) })
-            }
-            items(folders, key = { it.id }) { folder ->
-                FolderFilterChip(folder.title.ifBlank { "Thư mục" },
-                    selectedFolderId == folder.id, hoveredFolderId == folder.id, accentColor,
-                    onClick = { onSelectFolder(folder.id) },
-                    onPositioned = { onFolderTabPositioned(folder.id, it) })
-            }
+private fun CleanAppDrawerHeaderBar(onOpenSearchMode: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+        .testTag("app_drawer_header"), verticalAlignment = Alignment.CenterVertically) {
+        Text("Ứng dụng", color = Color.White, fontSize = 22.sp,
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Box(modifier = Modifier.size(48.dp).clip(CircleShape)
+            .clickable { onOpenSearchMode() }.testTag("app_search_button"),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Search, contentDescription = "Tìm ứng dụng", tint = Color.White,
+                modifier = Modifier.size(22.dp))
         }
     }
 }
 
-@Composable
-private fun FolderFilterChip(
-    label: String,
-    selected: Boolean,
-    hovered: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    onPositioned: (Rect) -> Unit = {}
-) {
-    val active = selected || hovered
-    Box(modifier = Modifier
-        .onGloballyPositioned { onPositioned(it.boundsInRoot()) }
-        .heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(24.dp))
-        .background(if (active) accentColor.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.30f))
-        .border(if (active) 1.dp else 0.dp, if (active) accentColor else Color.Transparent,
-            RoundedCornerShape(24.dp))
-        .clickable { onClick() }
-        .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = Color.White, fontSize = 13.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1)
-    }
-}
-
 /**
- * Local app search used when Finder has no public launch entry on this device.
+ * Local search is the default; Samsung Finder is an optional explicit action.
  */
 @Composable
 private fun AndroidDefaultSearchBar(
@@ -1407,13 +1216,14 @@ private fun AndroidDefaultSearchBar(
     accentColor: Color,
     focusRequester: FocusRequester,
     onCloseSearch: () -> Unit,
-    onSubmitLocalSearch: () -> Unit
+    onSubmitLocalSearch: () -> Unit,
+    onOpenNativeFinder: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF1E2430).copy(alpha = 0.94f))
             .border(1.2.dp, accentColor.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
             .padding(horizontal = 6.dp),
@@ -1482,7 +1292,9 @@ private fun AndroidDefaultSearchBar(
                 )
             }
         }
-
+        TextButton(onClick = onOpenNativeFinder, modifier = Modifier.testTag("open_native_finder")) {
+            Text("Finder", color = Color.White, fontSize = 12.sp)
+        }
     }
 }
 
