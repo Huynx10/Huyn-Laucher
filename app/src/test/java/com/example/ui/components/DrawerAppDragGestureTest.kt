@@ -70,14 +70,20 @@ class DrawerAppDragGestureTest {
             var starts = 0
             var launched: AppItem? = null
             content(mode, { launches++; launched = it }, { starts++ }, { false })
-            val tag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-                else "drawer_app_grid_${app.drawerKey}"
+            val tag = "drawer_app_grid_${app.drawerKey}"
             compose.onNodeWithTag(tag).performTouchInput { down(center); up() }
             compose.runOnIdle {
                 assertEquals(1, launches)
                 assertEquals(app, launched)
                 assertEquals(0, starts)
             }
+    }
+
+    @Test fun oldListPreferenceRendersGridWithoutListToggle() {
+        content(AllAppsViewMode.METRO_LIST, {}, {}, { false })
+        compose.onNodeWithTag("app_drawer_grid").assertExists()
+        compose.onAllNodesWithTag("toggle_all_apps_view_mode_button").assertCountEquals(0)
+        compose.onAllNodesWithTag("drawer_app_list_${app.drawerKey}").assertCountEquals(0)
     }
 
     @Test fun listTapLaunchesOnce() = tapLaunchesOnce(AllAppsViewMode.METRO_LIST)
@@ -87,8 +93,7 @@ class DrawerAppDragGestureTest {
         var starts = 0
         var pins = 0
         content(mode, { _ -> }, { starts++ }, { false }, { pins++ })
-        val tag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-            else "drawer_app_grid_${app.drawerKey}"
+        val tag = "drawer_app_grid_${app.drawerKey}"
         compose.onNodeWithTag(tag).performTouchInput {
             down(center)
             moveTo(center + Offset(0f, 90f))
@@ -105,8 +110,7 @@ class DrawerAppDragGestureTest {
         var launches = 0
         var starts = 0
         content(mode, { _ -> launches++ }, { starts++ }, { false }, { pins++ })
-        val tag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-            else "drawer_app_grid_${app.drawerKey}"
+        val tag = "drawer_app_grid_${app.drawerKey}"
         val item = compose.onNodeWithTag(tag)
         // performTouchInput batches every event in one block. Let Compose's gesture
         // timeout run while the pointer is still down before injecting UP.
@@ -126,8 +130,7 @@ class DrawerAppDragGestureTest {
             var starts = 0
             var ends = 0
             content(mode, { _ -> launches++ }, { starts++ }, { ends++; true })
-            val tag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-                else "drawer_app_grid_${app.drawerKey}"
+            val tag = "drawer_app_grid_${app.drawerKey}"
             compose.onNodeWithTag(tag).performTouchInput {
                 down(center)
                 advanceEventTime(700)
@@ -178,8 +181,7 @@ class DrawerAppDragGestureTest {
                 )
             }
         }
-        val tag = if (mode == AllAppsViewMode.METRO_LIST)
-            "drawer_app_list_${app.drawerKey}" else "drawer_app_grid_${app.drawerKey}"
+        val tag = "drawer_app_grid_${app.drawerKey}"
         val host = compose.onNodeWithTag("drawer_drag_host")
         fun itemPoint(): Offset {
             val itemBounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
@@ -287,8 +289,7 @@ class DrawerAppDragGestureTest {
             appsFlow.value = listOf(app)
         }
 
-        val itemTag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-            else "drawer_app_grid_${app.drawerKey}"
+        val itemTag = "drawer_app_grid_${app.drawerKey}"
         if (mode == AllAppsViewMode.ONE_UI_GRID) {
             // Assert the real Grid recognizer/source, not a synthetic callback.
             compose.onNodeWithTag("app_drawer_grid").assertExists()
@@ -310,7 +311,7 @@ class DrawerAppDragGestureTest {
             // The Grid item is still composed and the extra label is the root
             // drag preview; the real root session survived edge navigation.
             compose.onNodeWithTag(itemTag).assertExists()
-            compose.onAllNodesWithText(app.label, useUnmergedTree = true).assertCountEquals(2)
+            compose.onNodeWithTag("root_drawer_drag_preview").assertIsDisplayed()
         }
         val homeBounds = home.fetchSemanticsNode().boundsInRoot
         val stepPx = (homeBounds.width - 24f * density +
@@ -409,7 +410,7 @@ class DrawerAppDragGestureTest {
             appsFlow = field.get(viewModel) as MutableStateFlow<List<AppItem>>
             appsFlow.value = listOf(app)
         }
-        val itemTag = "drawer_app_list_${app.drawerKey}"
+        val itemTag = "drawer_app_grid_${app.drawerKey}"
         compose.onNodeWithTag(itemTag).assertIsDisplayed()
         val pagerBounds = pager.fetchSemanticsNode().boundsInRoot
         val start = compose.onNodeWithTag(itemTag).fetchSemanticsNode().boundsInRoot.center -
@@ -511,8 +512,7 @@ class DrawerAppDragGestureTest {
             appsFlow = field.get(viewModel) as MutableStateFlow<List<AppItem>>
             appsFlow.value = listOf(app)
         }
-        val itemTag = if (mode == AllAppsViewMode.METRO_LIST) "drawer_app_list_${app.drawerKey}"
-            else "drawer_app_grid_${app.drawerKey}"
+        val itemTag = "drawer_app_grid_${app.drawerKey}"
         if (mode == AllAppsViewMode.ONE_UI_GRID) {
             compose.onNodeWithTag("app_drawer_grid").assertExists()
         }
@@ -540,7 +540,7 @@ class DrawerAppDragGestureTest {
         // actual launcher-root drag preview (MainActivity), not a test stub.
         compose.onNodeWithTag(itemTag).assertExists()
         compose.runOnIdle { assertEquals(listOf(app), appsFlow.value) }
-        compose.onAllNodesWithText(app.label, useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithTag("root_drawer_drag_preview").assertIsDisplayed()
         assertEquals(listOf(widget), runBlocking { db.tileDao().getAllTiles() })
 
         // Cancel the physical pointer or dispatch Back while the root owns DOWN.
@@ -551,7 +551,7 @@ class DrawerAppDragGestureTest {
             compose.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         }
         compose.onNodeWithTag(itemTag).assertExists()
-        compose.onAllNodesWithText(app.label, useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("root_drawer_drag_preview").assertCountEquals(0)
         compose.runOnIdle { assertEquals(listOf(app), appsFlow.value) }
         assertEquals(listOf(widget), runBlocking { db.tileDao().getAllTiles() })
 
@@ -645,8 +645,7 @@ class DrawerAppDragGestureTest {
             val appsFlow = field.get(viewModel) as MutableStateFlow<List<AppItem>>
             appsFlow.value = listOf(app)
         }
-        val tag = if (mode == AllAppsViewMode.METRO_LIST)
-            "drawer_app_list_${app.drawerKey}" else "drawer_app_grid_${app.drawerKey}"
+        val tag = "drawer_app_grid_${app.drawerKey}"
         if (mode == AllAppsViewMode.ONE_UI_GRID) {
             compose.onNodeWithTag("app_drawer_grid").assertExists()
         }
@@ -678,12 +677,12 @@ class DrawerAppDragGestureTest {
             if (locked) {
                 // Layout lock prevents even the edge transition while the pointer is down.
                 compose.onNodeWithTag(tag).assertExists()
-                compose.onAllNodesWithText(app.label, useUnmergedTree = true).assertCountEquals(1)
+                compose.onAllNodesWithTag("root_drawer_drag_preview").assertCountEquals(0)
                 pager.performTouchInput { up() }
             } else {
                 val home = compose.onNodeWithTag("tiles_grid_page_home_1")
                 home.assertIsDisplayed()
-                compose.onAllNodesWithText(app.label, useUnmergedTree = true).assertCountEquals(2)
+                compose.onNodeWithTag("root_drawer_drag_preview").assertIsDisplayed()
                 val bounds = home.fetchSemanticsNode().boundsInRoot
                 val stepPx = (bounds.width - 24f * density +
                     repo.loadSettings().tileSpacingDp * density) / 4f

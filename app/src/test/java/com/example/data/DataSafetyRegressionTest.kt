@@ -1299,7 +1299,7 @@ class DataSafetyRegressionTest {
             .commit())
 
         val recovered = repo.loadSettings()
-        assertEquals(AllAppsViewMode.METRO_LIST, recovered.allAppsViewMode)
+        assertEquals(AllAppsViewMode.ONE_UI_GRID, recovered.allAppsViewMode)
         assertEquals(4, recovered.allAppsGridColumns)
         assertTrue(recovered.allAppsShowSearchBar)
         assertEquals(1, prefs.getInt("all_apps_view_mode", -1))

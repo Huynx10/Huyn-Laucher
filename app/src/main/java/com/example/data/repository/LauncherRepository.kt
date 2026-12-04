@@ -1969,7 +1969,6 @@ class LauncherRepository(
     }
 
     fun loadSettings(): LauncherSettings {
-        val viewModeStr = readHomeString("all_apps_view_mode", AllAppsViewMode.METRO_LIST.name)
         val sortOrderStr = readHomeString("all_apps_sort_order", AllAppsSortOrder.NAME_ASC.name)
         val transitionStr = readHomeString("page_transition_effect", PageTransitionEffect.TURNSTILE_3D.name)
         val wp10StyleStr = try {
@@ -2031,7 +2030,7 @@ class LauncherRepository(
             cloudSyncState = readHomeString("cloud_sync_state", "Đã đồng bộ cục bộ"),
             defaultHomePageId = readHomePageId(),
             showPageHeaderTitle = readHomeBoolean("show_page_header_title", false),
-            allAppsViewMode = try { AllAppsViewMode.valueOf(viewModeStr) } catch (_: Exception) { AllAppsViewMode.METRO_LIST },
+            allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
             allAppsGridColumns = readHomeInt("all_apps_grid_columns", 4).coerceIn(2, 8),
             allAppsSortOrder = try { AllAppsSortOrder.valueOf(sortOrderStr) } catch (_: Exception) { AllAppsSortOrder.NAME_ASC },
             allAppsShowSearchBar = readHomeBoolean("all_apps_show_search_bar", true),
@@ -2090,7 +2089,7 @@ class LauncherRepository(
             .putString("cloud_sync_state", settings.cloudSyncState)
             .putString("default_home_page_id", settings.defaultHomePageId)
             .putBoolean("show_page_header_title", settings.showPageHeaderTitle)
-            .putString("all_apps_view_mode", settings.allAppsViewMode.name)
+            .putString("all_apps_view_mode", AllAppsViewMode.ONE_UI_GRID.name)
             .putInt("all_apps_grid_columns", settings.allAppsGridColumns)
             .putString("all_apps_sort_order", settings.allAppsSortOrder.name)
             .putBoolean("all_apps_show_search_bar", settings.allAppsShowSearchBar)
@@ -2151,7 +2150,7 @@ class LauncherRepository(
             put("quickNotes", settings.quickNotes)
             put("defaultHomePageId", settings.defaultHomePageId)
             put("showPageHeaderTitle", settings.showPageHeaderTitle)
-            put("allAppsViewMode", settings.allAppsViewMode.name)
+            put("allAppsViewMode", AllAppsViewMode.ONE_UI_GRID.name)
             put("allAppsGridColumns", settings.allAppsGridColumns)
             put("allAppsSortOrder", settings.allAppsSortOrder.name)
             put("allAppsShowSearchBar", settings.allAppsShowSearchBar)
@@ -2327,7 +2326,7 @@ class LauncherRepository(
                     quickNotes = s.optString("quickNotes", cur.quickNotes),
                     defaultHomePageId = s.optString("defaultHomePageId", cur.defaultHomePageId),
                     showPageHeaderTitle = s.optBoolean("showPageHeaderTitle", cur.showPageHeaderTitle),
-                    allAppsViewMode = try { AllAppsViewMode.valueOf(s.optString("allAppsViewMode", cur.allAppsViewMode.name)) } catch (_: Exception) { cur.allAppsViewMode },
+                    allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
                     allAppsGridColumns = s.optInt("allAppsGridColumns", cur.allAppsGridColumns),
                     allAppsSortOrder = try { AllAppsSortOrder.valueOf(s.optString("allAppsSortOrder", cur.allAppsSortOrder.name)) } catch (_: Exception) { cur.allAppsSortOrder },
                     allAppsShowSearchBar = s.optBoolean("allAppsShowSearchBar", cur.allAppsShowSearchBar),

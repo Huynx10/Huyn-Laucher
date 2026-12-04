@@ -288,8 +288,6 @@ fun LumiaStartGrid(
     var draggingTileId by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragVelX by remember { mutableFloatStateOf(0f) }
-    var dragVelY by remember { mutableFloatStateOf(0f) }
     var dragStartFingerX by remember { mutableFloatStateOf(0f) }
     var dragStartFingerY by remember { mutableFloatStateOf(0f) }
 
@@ -708,7 +706,7 @@ fun LumiaStartGrid(
                                 val targetTileHeight = (baseTileHeight + elasticDeltaH)
                                     .coerceIn(unitSize * 0.72f, (unitSize * 4) + (tileSpacing * 3) + 24.dp)
 
-                                val shouldAnimateTileBounds = !isBatterySaverActive &&
+                                val shouldAnimateTileBounds = !isBatterySaverActive && !isDragging &&
                                     (selectedTileId != null || isEditMode || draggingTileId != null || resizingTileId != null)
 
                                 val animatedTileX = if (shouldAnimateTileBounds) {
@@ -781,15 +779,8 @@ fun LumiaStartGrid(
                                                         else Modifier.shadow(16.dp, RoundedCornerShape(settings.tileCornerRadiusDp.dp))
                                                     )
                                                     .graphicsLayer {
-                                                        scaleX = 1.05f
-                                                        scaleY = 1.05f
-                                                        alpha = 0.92f
-                                                        if (!isBatterySaverActive) {
-                                                            rotationX = (-dragVelY * 0.35f).coerceIn(-10f, 10f)
-                                                            rotationY = (dragVelX * 0.35f).coerceIn(-10f, 10f)
-                                                            rotationZ = (dragVelX * 0.16f).coerceIn(-4.5f, 4.5f)
-                                                            cameraDistance = 16f * this.density
-                                                        }
+                                                        // Avoid per-pointer 3D projection and moving grab coordinates.
+                                                        alpha = 0.96f
                                                     }
                                             } else Modifier
                                         )
@@ -819,8 +810,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = tile.id
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                                 lastFingerRoot[0] = root.x
                                                 lastFingerRoot[1] = root.y
                                                 onCrossPageDragStart(
@@ -835,8 +824,6 @@ fun LumiaStartGrid(
                                                 if (dx.isFinite() && dy.isFinite()) {
                                                     dragOffsetX += dx
                                                     dragOffsetY += dy
-                                                    dragVelX = dragVelX * 0.55f + dx * 0.45f
-                                                    dragVelY = dragVelY * 0.55f + dy * 0.45f
                                                     lastFingerRoot[0] = root.x
                                                     lastFingerRoot[1] = root.y
                                                     onCrossPageDragMove(tile.id, root.x, root.y)
@@ -855,8 +842,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = null
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                                 val across = onCrossPageDragEnd(tile.id)
                                                 if (!across) {
                                                     if (target != null) onGroupTilesManually(tile.id, target.tile.id)
@@ -870,8 +855,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = null
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                             }
                                         ) else null,
                                         settings = settings,

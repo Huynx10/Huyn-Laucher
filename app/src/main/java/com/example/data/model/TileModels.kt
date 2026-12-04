@@ -852,7 +852,7 @@ data class LauncherSettings(
     val cloudSyncState: String = "Đã đồng bộ cục bộ",
     val defaultHomePageId: String = "page_home_1",
     val showPageHeaderTitle: Boolean = false,
-    val allAppsViewMode: AllAppsViewMode = AllAppsViewMode.METRO_LIST,
+    val allAppsViewMode: AllAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
     val allAppsGridColumns: Int = 4,
     val allAppsSortOrder: AllAppsSortOrder = AllAppsSortOrder.NAME_ASC,
     val allAppsShowSearchBar: Boolean = true,

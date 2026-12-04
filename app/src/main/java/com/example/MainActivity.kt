@@ -1277,15 +1277,16 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
 
         if (draggingDrawerApp != null && currentPage?.pageType == PageType.HOME) {
             val app = draggingDrawerApp!!
-            val screen = LocalConfiguration.current
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(
-                        x = (screen.screenWidthDp * dragFingerX).dp - 36.dp,
-                        y = (screen.screenHeightDp * dragFingerY).dp - 36.dp
-                    )
+                    .offset {
+                        val half = 36.dp.roundToPx()
+                        IntOffset((dragFingerRootX - launcherRootX).roundToInt() - half,
+                            (dragFingerRootY - launcherRootY).roundToInt() - half)
+                    }
                     .size(72.dp)
+                    .testTag("root_drawer_drag_preview")
                     .zIndex(40f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.color.copy(alpha = 0.85f))

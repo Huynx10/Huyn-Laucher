@@ -217,11 +217,9 @@ fun SettingsSheet(
     var batterySaverThreshold by remember(settings.batterySaverThresholdPct) { mutableIntStateOf(settings.batterySaverThresholdPct) }
     var autoOptimizeBgApps by remember(settings.autoOptimizeBackgroundApps) { mutableStateOf(settings.autoOptimizeBackgroundApps) }
     var showPageHeaderTitle by remember(settings.showPageHeaderTitle) { mutableStateOf(settings.showPageHeaderTitle) }
-    var allAppsViewMode by remember(settings.allAppsViewMode) { mutableStateOf(settings.allAppsViewMode) }
     var allAppsGridColumns by remember(settings.allAppsGridColumns) { mutableIntStateOf(settings.allAppsGridColumns) }
     var allAppsSortOrder by remember(settings.allAppsSortOrder) { mutableStateOf(settings.allAppsSortOrder) }
     var allAppsShowSearchBar by remember(settings.allAppsShowSearchBar) { mutableStateOf(settings.allAppsShowSearchBar) }
-    var allAppsShowLetterHeaders by remember(settings.allAppsShowLetterHeaders) { mutableStateOf(settings.allAppsShowLetterHeaders) }
     var allAppsCategorizedEnabled by remember(settings.allAppsCategorizedEnabled) { mutableStateOf(settings.allAppsCategorizedEnabled) }
     var quickNoteText by remember(settings.quickNotes) { mutableStateOf(settings.quickNotes) }
 
@@ -333,11 +331,10 @@ fun SettingsSheet(
                 batterySaverThresholdPct = batterySaverThreshold,
                 autoOptimizeBackgroundApps = autoOptimizeBgApps,
                 showPageHeaderTitle = showPageHeaderTitle,
-                allAppsViewMode = allAppsViewMode,
+                allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
                 allAppsGridColumns = allAppsGridColumns,
                 allAppsSortOrder = allAppsSortOrder,
                 allAppsShowSearchBar = allAppsShowSearchBar,
-                allAppsShowLetterHeaders = allAppsShowLetterHeaders,
                 allAppsCategorizedEnabled = allAppsCategorizedEnabled,
                 quickNotes = quickNoteText
             )
@@ -1011,39 +1008,7 @@ fun SettingsSheet(
 
                     SettingsCategoryTab.APP_DRAWER -> {
                         item {
-                            MinimalGroupCard(title = "DANH SÁCH ỨNG DỤNG") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    AllAppsViewMode.entries.forEach { mode ->
-                                        val isSelected = allAppsViewMode == mode
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    if (isSelected) accent.color
-                                                    else Color.White.copy(alpha = 0.07f)
-                                                )
-                                                .clickable {
-                                                    allAppsViewMode = mode
-                                                    applyChanges()
-                                                }
-                                                .padding(vertical = 9.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = mode.label,
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = allAppsViewMode == AllAppsViewMode.ONE_UI_GRID) {
+                            MinimalGroupCard(title = "LƯỚI ỨNG DỤNG") {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1081,20 +1046,8 @@ fun SettingsSheet(
                                             }
                                         }
                                     }
-                                }
-
+ 
                                 Spacer(modifier = Modifier.height(10.dp))
-                                MinimalSwitchRow(
-                                    title = "Hiện chữ cái A–Z",
-                                    subtitle = "Chia ứng dụng theo chữ cái",
-                                    checked = allAppsShowLetterHeaders,
-                                    accentColor = accent.color,
-                                    onCheckedChange = {
-                                        allAppsShowLetterHeaders = it
-                                        applyChanges()
-                                    }
-                                )
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
                                 MinimalSwitchRow(
                                     title = "Lọc theo nhóm",
                                     subtitle = "Tìm nhanh ứng dụng theo nhóm",

@@ -117,7 +117,7 @@ internal fun LauncherSettings.mergeAdvancedEdits(
     batterySaverThresholdPct = if (edited.batterySaverThresholdPct != baseline.batterySaverThresholdPct) edited.batterySaverThresholdPct else batterySaverThresholdPct,
     autoOptimizeBackgroundApps = if (edited.autoOptimizeBackgroundApps != baseline.autoOptimizeBackgroundApps) edited.autoOptimizeBackgroundApps else autoOptimizeBackgroundApps,
     showPageHeaderTitle = if (edited.showPageHeaderTitle != baseline.showPageHeaderTitle) edited.showPageHeaderTitle else showPageHeaderTitle,
-    allAppsViewMode = if (edited.allAppsViewMode != baseline.allAppsViewMode) edited.allAppsViewMode else allAppsViewMode,
+    allAppsViewMode = com.example.data.model.AllAppsViewMode.ONE_UI_GRID,
     allAppsGridColumns = if (edited.allAppsGridColumns != baseline.allAppsGridColumns) edited.allAppsGridColumns else allAppsGridColumns,
     allAppsSortOrder = if (edited.allAppsSortOrder != baseline.allAppsSortOrder) edited.allAppsSortOrder else allAppsSortOrder,
     allAppsShowSearchBar = if (edited.allAppsShowSearchBar != baseline.allAppsShowSearchBar) edited.allAppsShowSearchBar else allAppsShowSearchBar,
