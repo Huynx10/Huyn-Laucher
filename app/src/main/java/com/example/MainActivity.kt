@@ -255,6 +255,7 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
     val isGlanceScreenOpen by viewModel.isGlanceScreenOpen.collectAsStateWithLifecycle()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val activeSmartFolderRequest by viewModel.activeSmartFolderRequest.collectAsStateWithLifecycle()
+    var managingFolderId by remember { mutableStateOf<String?>(null) }
     val cloudAuthState by viewModel.cloudAuthState.collectAsStateWithLifecycle()
     val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
     val isCloudSyncing by viewModel.isCloudSyncing.collectAsStateWithLifecycle()
@@ -550,9 +551,14 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
         }
     }
 
+    var innerDrawerCanGoLeft by remember { mutableStateOf(false) }
+    var innerDrawerCanGoRight by remember { mutableStateOf(false) }
+    val onDrawerPage = pages.getOrNull(pagerState.currentPage)?.pageType == PageType.ALL_APPS
     val drawerEdgeDirection = drawerHomeEdgeDirection(
         draggingDrawerApp != null, drawerAppHasMoved, rootDragFingerDown[0],
-        settings.lockHomeLayout, dragFingerX
+        settings.lockHomeLayout, dragFingerX,
+        innerCanGoLeft = onDrawerPage && innerDrawerCanGoLeft,
+        innerCanGoRight = onDrawerPage && innerDrawerCanGoRight
     )
     LaunchedEffect(draggingDrawerApp, drawerEdgeDirection, pagerState.currentPage, pages) {
         val appKey = draggingDrawerApp?.drawerKey
@@ -595,6 +601,8 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
         val geometry = homeDropGeometries[target.id]
         val spanX = geometry?.let { TileSize.MEDIUM.effectiveSpanX(it.columns) }
         val cell = if (geometry != null && spanX != null && !settings.lockHomeLayout &&
+            activeSmartFolderRequest == null &&
+            geometry.containsReleasePoint(dragFingerRootX, dragFingerRootY) &&
             geometry.showMoreTilesAtMeasure == settings.showMoreTiles &&
             geometry.tileSpacingDpAtMeasure == settings.tileSpacingDp
         ) {
@@ -641,7 +649,10 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
             rootFinishedAcrossTileId = tileId
             val geometry = homeDropGeometries[target.id]
             val tile = tiles.firstOrNull { it.id == tileId }
-            val dropCell = if (geometry != null && tile != null) {
+            val dropCell = if (geometry != null && tile != null && activeSmartFolderRequest == null &&
+                geometry.containsReleasePoint(dragFingerRootX, dragFingerRootY) &&
+                geometry.showMoreTilesAtMeasure == settings.showMoreTiles &&
+                geometry.tileSpacingDpAtMeasure == settings.tileSpacingDp) {
                 geometry.resolveDrop(
                     dragFingerRootX - dragGrabOffsetX,
                     dragFingerRootY - dragGrabOffsetY,
@@ -698,7 +709,10 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                 crossPageDragCancelToken++ // cancel source drag recognizer without committing
                 cancelCrossPageDrag(restoreSource = true)
             }
-            activeSmartFolderRequest != null -> viewModel.closeSmartFolder()
+            activeSmartFolderRequest != null -> {
+                managingFolderId = null
+                viewModel.closeSmartFolder()
+            }
             isGlanceScreenOpen -> viewModel.closeGlanceScreen()
             selectedTileId != null -> viewModel.clearSelectedTile()
             isEditMode -> viewModel.closeEditMode()
@@ -711,6 +725,16 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
     }
 
     val currentPage = pages.getOrNull(pagerState.currentPage)
+    LaunchedEffect(currentPage?.id, activeSmartFolderRequest?.tileId, tiles, isEditMode, selectedTileId) {
+        val id = activeSmartFolderRequest?.tileId
+        if (id == null) {
+            managingFolderId = null
+        } else if (isEditMode || selectedTileId != null ||
+            tiles.none { it.id == id && it.pageId == currentPage?.id && it.tileType == TileType.SMART_FOLDER }) {
+            managingFolderId = null
+            viewModel.closeSmartFolder()
+        }
+    }
     val isBatterySaverActive = remember(
         settings.batterySaverMode,
         settings.batterySaverThresholdPct,
@@ -1041,6 +1065,9 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                         onStepTileSize = { id, increase -> viewModel.stepTileSize(id, increase) },
                         onSetTileSize = { id, newSize -> viewModel.setTileSize(id, newSize) },
                         onSetTileSpans = { id, spanX, spanY -> viewModel.setTileSpans(id, spanX, spanY) },
+                        onResizeTileToRect = { id, x, y, spanX, spanY, cols ->
+                            viewModel.resizeTileToRect(id, x, y, spanX, spanY, cols)
+                        },
                         onGroupTilesManually = { sourceId, targetId ->
                             viewModel.groupHomeTilesManually(sourceId, targetId)
                         },
@@ -1089,6 +1116,9 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                         onOpenWidgetSettings = { tile ->
                             (context as? MainActivity)?.openWidgetSettings(tile)
                         },
+                        onSaveTileAppearance = { id, position, background, border ->
+                            viewModel.updateTileAppearanceOverrides(id, position, background, border)
+                        },
                         onPinNewTile = { tile -> viewModel.pinTile(tile) },
                         onEnterEditMode = { viewModel.enterEditMode() },
                         onExitEditMode = { viewModel.closeEditMode() },
@@ -1127,13 +1157,23 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                                 existingWidgetId = targetTile.appWidgetId
                             )
                         },
+                        expandedFolderId = activeSmartFolderRequest?.tileId?.takeIf {
+                            managingFolderId == null && pagerState.currentPage == pageIndex
+                        },
+                        onCloseSmartFolder = { viewModel.closeSmartFolder() },
+                        onManageSmartFolder = { folderTile ->
+                            if (!settings.lockHomeLayout) managingFolderId = folderTile.id
+                        },
                         onOpenSmartFolder = { folderTile, pivotX, pivotY ->
-                            viewModel.openSmartFolder(folderTile.id, pivotX, pivotY)
+                            if (activeSmartFolderRequest?.tileId == folderTile.id) viewModel.closeSmartFolder()
+                            else viewModel.openSmartFolder(folderTile.id, pivotX, pivotY)
                         },
                         onLaunchSmartFolderItem = { item ->
                             when {
                                 item.packageName.isNotEmpty() -> {
-                                    val launched = viewModel.launchApp(item.packageName)
+                                    val launched = item.sourceTile?.let { viewModel.launchTile(it) }
+                                        ?: viewModel.launchApp(item.packageName)
+                                    if (!launched) Toast.makeText(context, "Không thể mở ứng dụng hoặc hồ sơ này.", Toast.LENGTH_SHORT).show()
                                 }
                                 item.tileType == TileType.PERFORMANCE -> {
                                     viewModel.optimizeMemory()
@@ -1219,7 +1259,13 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                             )
                         },
                         onMutateSettings = { transform -> viewModel.mutateSettings(transform) },
-                        onEnterEditMode = { viewModel.enterEditMode() }
+                        onEnterEditMode = { viewModel.enterEditMode() },
+                        onOpenDrawerSettings = { viewModel.openSettings() },
+                        isDrawerVisible = pagerState.currentPage == pageIndex,
+                        onDrawerPageEdgesChanged = { canLeft, canRight ->
+                            innerDrawerCanGoLeft = canLeft
+                            innerDrawerCanGoRight = canRight
+                        }
                     )
                 }
             }
@@ -1271,15 +1317,16 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
 
         if (draggingDrawerApp != null && currentPage?.pageType == PageType.HOME) {
             val app = draggingDrawerApp!!
-            val screen = LocalConfiguration.current
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(
-                        x = (screen.screenWidthDp * dragFingerX).dp - 36.dp,
-                        y = (screen.screenHeightDp * dragFingerY).dp - 36.dp
-                    )
+                    .offset {
+                        val half = 36.dp.roundToPx()
+                        IntOffset((dragFingerRootX - launcherRootX).roundToInt() - half,
+                            (dragFingerRootY - launcherRootY).roundToInt() - half)
+                    }
                     .size(72.dp)
+                    .testTag("root_drawer_drag_preview")
                     .zIndex(40f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.color.copy(alpha = 0.85f))
@@ -1429,8 +1476,8 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
             )
         }
 
-        // MIUI / HyperOS Expanded Smart Folder Overlay with origin-aware spring opening animation
-        activeSmartFolderRequest?.let { req ->
+        // Explicit management only. Normal folder taps expand inside Home.
+        activeSmartFolderRequest?.takeIf { it.tileId == managingFolderId }?.let { req ->
             val folderTile = tiles.find { it.id == req.tileId && it.tileType == TileType.SMART_FOLDER }
             if (folderTile != null) {
                 SmartFolderExpandedOverlay(
@@ -1442,7 +1489,9 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                     onLaunchItem = { item ->
                         when {
                             item.packageName.isNotEmpty() -> {
-                                viewModel.launchApp(item.packageName)
+                                val launched = item.sourceTile?.let { viewModel.launchTile(it) }
+                                    ?: viewModel.launchApp(item.packageName)
+                                if (!launched) Toast.makeText(context, "Không thể mở ứng dụng hoặc hồ sơ này.", Toast.LENGTH_SHORT).show()
                             }
                             item.tileType == TileType.PERFORMANCE -> {
                                 val fresh = viewModel.optimizeMemory()
@@ -1476,7 +1525,7 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                     onUngroupFolder = {
                         viewModel.ungroupSmartFolderToTiles(folderTile.id)
                     },
-                    onDismiss = { viewModel.closeSmartFolder() }
+                    onDismiss = { managingFolderId = null; viewModel.closeSmartFolder() }
                 )
             }
         }

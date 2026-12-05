@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -82,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -106,7 +110,10 @@ import com.example.data.model.AppCategory
 import com.example.data.model.AppItem
 import com.example.data.model.LauncherPage
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
+import com.example.data.model.WidgetEditToolbarMode
 import com.example.data.model.SmartFolderItem
+import com.example.data.model.SmartFolderConfig
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TileEntity
 import com.example.data.model.TileSize
@@ -141,6 +148,18 @@ private val TileResizeReleaseSpringSpec = spring<Dp>(
     dampingRatio = 0.66f,
     stiffness = 360f
 )
+
+/** Keep the floating edit pill out of the top system status region and off the Tile handles. */
+internal fun canFloatWidgetEditToolbar(
+    mode: WidgetEditToolbarMode,
+    top: Dp,
+    viewportHeight: Dp
+): Boolean = mode == WidgetEditToolbarMode.FLOATING &&
+    top >= 48.dp && top + 68.dp <= viewportHeight - 12.dp
+
+/** Account for Home page dots and, in global Home Edit, the bottom editor controls. */
+internal fun widgetEditToolbarBottomPadding(homeEditMode: Boolean): Dp =
+    if (homeEditMode) 112.dp else 56.dp
 
 @Immutable
 private data class PositionedTile(
@@ -181,10 +200,22 @@ data class HomePageDropGeometry(
     val cellStepPx: Float,
     val columns: Int,
     val showMoreTilesAtMeasure: Boolean? = null,
-    val tileSpacingDpAtMeasure: Int? = null
+    val tileSpacingDpAtMeasure: Int? = null,
+    val viewportWidthPx: Float? = null,
+    val viewportHeightPx: Float? = null,
+    val acceptsDrop: Boolean = true
 ) {
+    fun containsReleasePoint(x: Float, y: Float): Boolean {
+        if (!acceptsDrop || !x.isFinite() || !y.isFinite()) return false
+        val width = viewportWidthPx ?: return false
+        val height = viewportHeightPx ?: return false
+        return width.isFinite() && height.isFinite() && width > 0f && height > 0f &&
+            x >= viewportRootX && x < viewportRootX + width &&
+            y >= viewportRootY && y < viewportRootY + height
+    }
+
     fun resolveDrop(tileRootX: Float, tileRootY: Float, spanX: Int): Pair<Int, Int>? {
-        if (!tileRootX.isFinite() || !tileRootY.isFinite() ||
+        if (!acceptsDrop || !tileRootX.isFinite() || !tileRootY.isFinite() ||
             !viewportRootX.isFinite() || !viewportRootY.isFinite() ||
             !scrollYPx.isFinite() || !cellStepPx.isFinite() || cellStepPx <= 0f ||
             columns !in listOf(4, 6, 8) || spanX !in 1..columns
@@ -230,6 +261,7 @@ fun LumiaStartGrid(
     onStepTileSize: (String, Boolean) -> Unit = { id, _ -> onResizeTile(id) },
     onSetTileSize: (String, TileSize) -> Unit = { id, _ -> onResizeTile(id) },
     onSetTileSpans: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onResizeTileToRect: (String, Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _, _ -> },
     onGroupTilesManually: (String, String) -> Unit = { _, _ -> },
     onUnpinTile: (String) -> Unit,
     onMoveTile: (String, Boolean) -> Unit,
@@ -244,6 +276,7 @@ fun LumiaStartGrid(
     onCrossPageDragCancel: (String) -> Unit = {},
     crossPageDragCancelToken: Int = 0,
     onOpenWidgetSettings: (TileEntity) -> Unit = {},
+    onSaveTileAppearance: (String, TileIconPosition?, Boolean?, Boolean?) -> Unit = { _, _, _, _ -> },
     onPinNewTile: (TileEntity) -> Unit,
     onEnterEditMode: () -> Unit,
     onExitEditMode: () -> Unit = {},
@@ -252,6 +285,9 @@ fun LumiaStartGrid(
     installedWidgets: List<WidgetProviderItem> = emptyList(),
     onPickAndBindWidget: (WidgetProviderItem, String, String?) -> Unit = { _, _, _ -> },
     onRequestRebindWidget: (TileEntity) -> Unit = {},
+    expandedFolderId: String? = null,
+    onCloseSmartFolder: () -> Unit = {},
+    onManageSmartFolder: (TileEntity) -> Unit = {},
     onOpenSmartFolder: (TileEntity, Float, Float) -> Unit = { _, _, _ -> },
     onLaunchSmartFolderItem: (SmartFolderItem) -> Unit = {},
     modifier: Modifier = Modifier
@@ -264,18 +300,30 @@ fun LumiaStartGrid(
     val widgetHostManager = remember(context) { LumiaWidgetHostManager.getInstance(context) }
 
     var tileToMoveAcrossPages by remember { mutableStateOf<TileEntity?>(null) }
+    var appearanceTileId by remember { mutableStateOf<String?>(null) }
 
     var draggingTileId by remember { mutableStateOf<String?>(null) }
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragVelX by remember { mutableFloatStateOf(0f) }
-    var dragVelY by remember { mutableFloatStateOf(0f) }
     var dragStartFingerX by remember { mutableFloatStateOf(0f) }
     var dragStartFingerY by remember { mutableFloatStateOf(0f) }
 
     var resizingTileId by remember { mutableStateOf<String?>(null) }
+    var resizingCorner by remember { mutableStateOf<ResizeCorner?>(null) }
     var resizeOffsetX by remember { mutableFloatStateOf(0f) }
     var resizeOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // Back/deselect or layout locking invalidates an in-flight resize preview.
+    // Never leave a staged rectangle alive after its edit session has ended.
+    LaunchedEffect(selectedTileId, settings.lockHomeLayout) {
+        if (resizingTileId != null &&
+            (resizingTileId != selectedTileId || settings.lockHomeLayout)) {
+            resizingTileId = null
+            resizingCorner = null
+            resizeOffsetX = 0f
+            resizeOffsetY = 0f
+        }
+    }
 
     val selectedTileOnThisPage = remember(tiles, selectedTileId) {
         tiles.find { it.id == selectedTileId }
@@ -290,8 +338,10 @@ fun LumiaStartGrid(
         settings.isBatterySaverActive(telemetry)
     }
 
+    var rootScreenOrigin by remember { mutableStateOf(Offset.Unspecified) }
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
+            .onGloballyPositioned { rootScreenOrigin = it.positionInRoot() }
     ) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
@@ -313,23 +363,9 @@ fun LumiaStartGrid(
         val cellStepDp = unitSize + tileSpacing
         val cellStepPx = with(density) { cellStepDp.toPx() }.coerceAtLeast(1f)
         var gridViewportRoot by remember(currentPage.id) { mutableStateOf(Offset.Unspecified) }
+        var viewportWidthPx by remember(currentPage.id) { mutableFloatStateOf(0f) }
+        var viewportHeightPx by remember(currentPage.id) { mutableFloatStateOf(0f) }
         val latestGeometryCallback by rememberUpdatedState(onCrossPageGridGeometry)
-        LaunchedEffect(
-            currentPage.id, gridViewportRoot, scrollState.value, totalCols, cellStepPx,
-            settings.showMoreTiles, settings.tileSpacingDp
-        ) {
-            if (gridViewportRoot != Offset.Unspecified) {
-                latestGeometryCallback(
-                    HomePageDropGeometry(
-                        currentPage.id,
-                        gridViewportRoot.x, gridViewportRoot.y, scrollState.value.toFloat(),
-                        with(density) { horizontalPadding.toPx() },
-                        with(density) { topPadding.toPx() }, cellStepPx, totalCols,
-                        settings.showMoreTiles, settings.tileSpacingDp
-                    )
-                )
-            }
-        }
 
         // Resolve deterministic 2D coordinates for each tile without auto-collapsing empty spaces
         val positionedTiles = remember(tiles, totalCols) {
@@ -376,7 +412,48 @@ fun LumiaStartGrid(
             (maxTileBottomRow + extraRows).coerceAtLeast(minScreenRows)
         }
 
-        val canvasHeight = topPadding + (cellStepDp * canvasRows) + if (isEditMode) 96.dp else 48.dp
+        // Expansion is a view-only insertion. Never feed these visual offsets into Room.
+        val activeInlineFolder = positionedTiles.firstOrNull {
+            it.tile.id == expandedFolderId && it.tile.tileType == TileType.SMART_FOLDER
+        }?.takeIf { !isEditMode && selectedTileId == null && draggingTileId == null && resizingTileId == null }
+        val inlineItems = remember(activeInlineFolder?.tile, installedApps, settings.customAppCategories) {
+            activeInlineFolder?.let {
+                SmartFolderConfig.resolveEffectiveItems(SmartFolderConfig.fromTile(it.tile),
+                    installedApps, settings.customAppCategories)
+            }.orEmpty()
+        }
+        val insertionRow = activeInlineFolder?.let { folder ->
+            resolveInlineFolderBoundary(folder.gridY + folder.spanY,
+                positionedTiles.map { it.gridY to (it.gridY + it.spanY) })
+        }
+        var lastInsertionRow by remember(currentPage.id) { mutableIntStateOf(0) }
+        LaunchedEffect(insertionRow) { insertionRow?.let { lastInsertionRow = it } }
+        val visualBoundary = insertionRow ?: lastInsertionRow
+        val targetFolderHeight = if (activeInlineFolder == null) 0.dp else
+            (64.dp + (cellStepDp * ((inlineItems.size + totalCols - 1) / totalCols).coerceIn(1, 3))
+                .coerceIn(72.dp, 300.dp))
+        val animatedFolderHeight by animateDpAsState(
+            targetValue = targetFolderHeight,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+            label = "classicInlineFolderHeight"
+        )
+        // Editing uses canonical geometry immediately; animated displacement is never a drop target.
+        val folderGap = if (isEditMode || selectedTileId != null || isBatterySaverActive)
+            targetFolderHeight else animatedFolderHeight.coerceAtLeast(0.dp)
+        val inlineDisplaced = activeInlineFolder != null || folderGap > 0.dp
+        LaunchedEffect(currentPage.id, gridViewportRoot, viewportWidthPx, viewportHeightPx,
+            scrollState.value, totalCols, cellStepPx, settings.showMoreTiles, settings.tileSpacingDp, inlineDisplaced) {
+            if (gridViewportRoot != Offset.Unspecified) {
+                latestGeometryCallback(HomePageDropGeometry(
+                    currentPage.id, gridViewportRoot.x, gridViewportRoot.y, scrollState.value.toFloat(),
+                    with(density) { horizontalPadding.toPx() }, with(density) { topPadding.toPx() },
+                    cellStepPx, totalCols, settings.showMoreTiles, settings.tileSpacingDp,
+                    viewportWidthPx, viewportHeightPx, acceptsDrop = !inlineDisplaced
+                ))
+            }
+        }
+        val canvasHeight = topPadding + (cellStepDp * canvasRows) + folderGap +
+            if (isEditMode) 96.dp else 48.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional subtle page title only when page has tiles and user enabled it
@@ -416,33 +493,6 @@ fun LumiaStartGrid(
                 }
             }
 
-            // One UI Contextual Floating Action Pill when editing a SINGLE tile (does not cover the screen)
-            AnimatedVisibility(
-                visible = selectedTileOnThisPage?.hasBoundOrLinkedWidget() == true && !isEditMode,
-                enter = slideInVertically(
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-                    initialOffsetY = { -it }
-                ) + fadeIn(),
-                exit = slideOutVertically(
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
-                    targetOffsetY = { -it }
-                ) + fadeOut()
-            ) {
-                selectedTileOnThisPage?.let { activeTile ->
-                    // Capability may change after provider removal/rebind without a tile ID change.
-                    val canConfigureWidget = remember(activeTile.id, activeTile.appWidgetId,
-                        activeTile.widgetProvider) { widgetHostManager.canReconfigureTile(activeTile) }
-                    if (canConfigureWidget && !settings.lockHomeLayout) {
-                        SingleTileContextualBar(
-                            tile = activeTile,
-                            displayName = tileDisplayName(activeTile, installedApps, installedWidgets),
-                            accentColor = accent.color,
-                            onWidgetSettings = { onOpenWidgetSettings(activeTile) }
-                        )
-                    }
-                }
-            }
-
             if (tiles.isEmpty() && !isEditMode) {
                 // Completely blank empty Home page in normal mode (100% pure wallpaper, no text/buttons)
                 Box(
@@ -450,7 +500,11 @@ fun LumiaStartGrid(
                         .weight(1f)
                         .fillMaxWidth()
                         .testTag("empty_home_page_${currentPage.id}")
-                        .onGloballyPositioned { gridViewportRoot = it.positionInRoot() }
+                        .onGloballyPositioned {
+                            gridViewportRoot = it.positionInRoot()
+                            viewportWidthPx = it.size.width.toFloat()
+                            viewportHeightPx = it.size.height.toFloat()
+                        }
                         .pointerInput(isEditMode, settings.doubleTapToGlance) {
                             detectTapGestures(
                                 onDoubleTap = {
@@ -470,7 +524,11 @@ fun LumiaStartGrid(
                         .weight(1f)
                         .fillMaxWidth()
                         // Capture the viewport, not the scrolling content's translated origin.
-                        .onGloballyPositioned { gridViewportRoot = it.positionInRoot() }
+                        .onGloballyPositioned {
+                            gridViewportRoot = it.positionInRoot()
+                            viewportWidthPx = it.size.width.toFloat()
+                            viewportHeightPx = it.size.height.toFloat()
+                        }
                         .verticalScroll(scrollState)
                         .testTag(
                             if (tiles.isEmpty()) "empty_home_page_${currentPage.id}"
@@ -487,10 +545,11 @@ fun LumiaStartGrid(
                         // Its long-press cannot consume the Tile's DOWN or cancel a drag.
                         Box(
                             modifier = Modifier.matchParentSize()
-                                .pointerInput(isEditMode, selectedTileId, settings.doubleTapToGlance) {
+                                .pointerInput(isEditMode, selectedTileId, settings.doubleTapToGlance, expandedFolderId) {
                                     detectTapGestures(
                                         onTap = {
                                             when {
+                                                expandedFolderId != null -> onCloseSmartFolder()
                                                 selectedTileId != null -> onSelectTileForEdit(null)
                                                 isEditMode -> onExitEditMode()
                                             }
@@ -511,7 +570,7 @@ fun LumiaStartGrid(
                                 }
                         )
                         // Subtle 2D Grid Cell Guides shown when a single tile is being edited/dragged/resized or in Home Edit Mode
-                        val showGridGuides = isEditMode || selectedTileOnThisPage != null || draggingTileId != null || resizingTileId != null
+                        val showGridGuides = settings.showEditGridGuides && (isEditMode || selectedTileOnThisPage != null || draggingTileId != null || resizingTileId != null)
                         if (showGridGuides) {
                             for (row in 0 until canvasRows) {
                                 for (col in 0 until totalCols) {
@@ -605,22 +664,26 @@ fun LumiaStartGrid(
                         val activeResizingPositioned = positionedTiles.find { it.tile.id == resizingTileId }
                         if (activeResizingPositioned != null) {
                             val stepThresholdPx = (cellStepPx * 0.6f).coerceAtLeast(1f)
-                            val previewSpans by remember(activeResizingPositioned, stepThresholdPx, totalCols) {
-                                derivedStateOf {
-                                    val deltaCols = (resizeOffsetX / stepThresholdPx).roundToInt()
-                                    val deltaRows = (resizeOffsetY / stepThresholdPx).roundToInt()
-                                    activeResizingPositioned.tile.constrainedResizeSpans(
-                                        activeResizingPositioned.spanX + deltaCols,
-                                        activeResizingPositioned.spanY + deltaRows,
-                                        totalCols
-                                    )
-                                }
-                            }
-                            val previewSpanX = previewSpans.first
-                            val previewSpanY = previewSpans.second
-                            val previewGridX = activeResizingPositioned.gridX
-                                .coerceIn(0, (totalCols - previewSpanX).coerceAtLeast(0))
-                            val previewGridY = activeResizingPositioned.gridY.coerceAtLeast(0)
+                            val baseRect = GridResizeRect(
+                                activeResizingPositioned.gridX, activeResizingPositioned.gridY,
+                                activeResizingPositioned.spanX, activeResizingPositioned.spanY
+                            )
+                            val occupied = positionedTiles.filterNot {
+                                it.tile.id == activeResizingPositioned.tile.id
+                            }.map { GridResizeRect(it.gridX, it.gridY, it.spanX, it.spanY) }
+                            val previewRect = resizingCorner?.let { corner ->
+                                resolveTileCornerResize(
+                                    activeResizingPositioned.tile, baseRect, corner,
+                                    (resizeOffsetX / stepThresholdPx).roundToInt(),
+                                    (resizeOffsetY / stepThresholdPx).roundToInt(),
+                                    totalCols, occupied
+                                )
+                            } ?: baseRect
+                            val previewSpans = previewRect.width to previewRect.height
+                            val previewSpanX = previewRect.width
+                            val previewSpanY = previewRect.height
+                            val previewGridX = previewRect.x
+                            val previewGridY = previewRect.y
 
                             var lastPreviewSize by remember(activeResizingPositioned.tile.id) {
                                 mutableStateOf(activeResizingPositioned.spanX to activeResizingPositioned.spanY)
@@ -669,7 +732,25 @@ fun LumiaStartGrid(
                             }
                         }
 
-                        // Render each tile with keyed Spring-Based Physics (Windows 10 Mobile + One UI 9.0 + HyperOS)
+                        activeInlineFolder?.let { folder ->
+                            Box(Modifier.offset(x = horizontalPadding,
+                                y = topPadding + cellStepDp * visualBoundary)
+                                .width(availableContentWidth).height(folderGap)
+                                .clipToBounds().zIndex(2f)
+                                .testTag("inline_folder_" + folder.tile.id)) {
+                                ClassicInlineFolderPanel(
+                                    folder = folder.tile, items = inlineItems,
+                                    settings = settings, telemetry = telemetry,
+                                    installedApps = installedApps, columns = totalCols,
+                                    unitSize = unitSize, spacing = tileSpacing,
+                                    onLaunch = onLaunchSmartFolderItem,
+                                    onCollapse = onCloseSmartFolder,
+                                    onManage = { onManageSmartFolder(folder.tile) }
+                                )
+                            }
+                        }
+
+                        // Render canonical positions plus the view-only folder insertion.
                         positionedTiles.forEach { positioned ->
                             key(positioned.tile.id) {
                                 val tile = positioned.tile
@@ -678,7 +759,8 @@ fun LumiaStartGrid(
                                 val isResizing = resizingTileId == tile.id
 
                                 val baseTileX = horizontalPadding + (cellStepDp * positioned.gridX)
-                                val baseTileY = topPadding + (cellStepDp * positioned.gridY)
+                                val baseTileY = topPadding + (cellStepDp * positioned.gridY) +
+                                    if (positioned.gridY >= visualBoundary) folderGap else 0.dp
                                 val baseTileWidth = (unitSize * positioned.spanX) + (tileSpacing * (positioned.spanX - 1))
                                 val baseTileHeight = (unitSize * positioned.spanY) + (tileSpacing * (positioned.spanY - 1))
 
@@ -696,7 +778,7 @@ fun LumiaStartGrid(
                                 val targetTileHeight = (baseTileHeight + elasticDeltaH)
                                     .coerceIn(unitSize * 0.72f, (unitSize * 4) + (tileSpacing * 3) + 24.dp)
 
-                                val shouldAnimateTileBounds = !isBatterySaverActive &&
+                                val shouldAnimateTileBounds = !isBatterySaverActive && !isDragging && !inlineDisplaced &&
                                     (selectedTileId != null || isEditMode || draggingTileId != null || resizingTileId != null)
 
                                 val animatedTileX = if (shouldAnimateTileBounds) {
@@ -769,15 +851,8 @@ fun LumiaStartGrid(
                                                         else Modifier.shadow(16.dp, RoundedCornerShape(settings.tileCornerRadiusDp.dp))
                                                     )
                                                     .graphicsLayer {
-                                                        scaleX = 1.05f
-                                                        scaleY = 1.05f
-                                                        alpha = 0.92f
-                                                        if (!isBatterySaverActive) {
-                                                            rotationX = (-dragVelY * 0.35f).coerceIn(-10f, 10f)
-                                                            rotationY = (dragVelX * 0.35f).coerceIn(-10f, 10f)
-                                                            rotationZ = (dragVelX * 0.16f).coerceIn(-4.5f, 4.5f)
-                                                            cameraDistance = 16f * this.density
-                                                        }
+                                                        // Avoid per-pointer 3D projection and moving grab coordinates.
+                                                        alpha = 0.96f
                                                     }
                                             } else Modifier
                                         )
@@ -793,7 +868,7 @@ fun LumiaStartGrid(
                                     TileView(
                                         tile = tile,
                                         modifier = Modifier.fillMaxSize().onGloballyPositioned { tileCoords[0] = it },
-                                        dragCallbacks = if (!settings.lockHomeLayout &&
+                                        dragCallbacks = if (!inlineDisplaced && !settings.lockHomeLayout &&
                                             (selectedTileId == null || isThisTileSelected)
                                         ) MetroTileDragCallbacks(
                                             cancelToken = crossPageDragCancelToken,
@@ -807,8 +882,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = tile.id
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                                 lastFingerRoot[0] = root.x
                                                 lastFingerRoot[1] = root.y
                                                 onCrossPageDragStart(
@@ -823,8 +896,6 @@ fun LumiaStartGrid(
                                                 if (dx.isFinite() && dy.isFinite()) {
                                                     dragOffsetX += dx
                                                     dragOffsetY += dy
-                                                    dragVelX = dragVelX * 0.55f + dx * 0.45f
-                                                    dragVelY = dragVelY * 0.55f + dy * 0.45f
                                                     lastFingerRoot[0] = root.x
                                                     lastFingerRoot[1] = root.y
                                                     onCrossPageDragMove(tile.id, root.x, root.y)
@@ -843,8 +914,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = null
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                                 val across = onCrossPageDragEnd(tile.id)
                                                 if (!across) {
                                                     if (target != null) onGroupTilesManually(tile.id, target.tile.id)
@@ -858,8 +927,6 @@ fun LumiaStartGrid(
                                                 draggingTileId = null
                                                 dragOffsetX = 0f
                                                 dragOffsetY = 0f
-                                                dragVelX = 0f
-                                                dragVelY = 0f
                                             }
                                         ) else null,
                                         settings = settings,
@@ -899,6 +966,7 @@ fun LumiaStartGrid(
                                                     onOpenSmartFolder(tile, tileCenterFractionX, computeTileCenterFractionY())
                                                 }
                                                 else -> {
+                                                    if (activeInlineFolder != null) onCloseSmartFolder()
                                                     onTileClick(tile)
                                                 }
                                             }
@@ -916,33 +984,55 @@ fun LumiaStartGrid(
                                         onResize = { onResizeTile(tile.id) },
                                         onIncreaseSize = { onStepTileSize(tile.id, true) },
                                         onDecreaseSize = { onStepTileSize(tile.id, false) },
-                                        onResizeDragStart = {
-                                            resizingTileId = tile.id
-                                            resizeOffsetX = 0f
-                                            resizeOffsetY = 0f
+                                        onResizeDragStart = { corner ->
+                                            if (!settings.lockHomeLayout && selectedTileId == tile.id) {
+                                                resizingTileId = tile.id
+                                                resizingCorner = corner
+                                                resizeOffsetX = 0f
+                                                resizeOffsetY = 0f
+                                            }
                                         },
                                         onResizeDrag = { dx, dy ->
-                                            resizeOffsetX += dx
-                                            resizeOffsetY += dy
+                                            if (resizingTileId == tile.id && dx.isFinite() && dy.isFinite()) {
+                                                resizeOffsetX += dx
+                                                resizeOffsetY += dy
+                                            }
                                         },
                                         onResizeDragEnd = {
-                                            val stepThresholdPx = (cellStepPx * 0.6f).coerceAtLeast(1f)
-                                            val deltaCols = (resizeOffsetX / stepThresholdPx).roundToInt()
-                                            val deltaRows = (resizeOffsetY / stepThresholdPx).roundToInt()
-                                            val (newSpanX, newSpanY) = tile.constrainedResizeSpans(
-                                                positioned.spanX + deltaCols,
-                                                positioned.spanY + deltaRows,
-                                                totalCols
-                                            )
+                                            val corner = resizingCorner
+                                            val candidate = if (isCornerResizeCommitAllowed(
+                                                    tileId = tile.id,
+                                                    resizingTileId = resizingTileId,
+                                                    selectedTileId = selectedTileId,
+                                                    corner = corner,
+                                                    lockHomeLayout = settings.lockHomeLayout
+                                                ) && corner != null
+                                            ) {
+                                                val threshold = (cellStepPx * 0.6f).coerceAtLeast(1f)
+                                                resolveTileCornerResize(
+                                                    tile,
+                                                    GridResizeRect(positioned.gridX, positioned.gridY,
+                                                        positioned.spanX, positioned.spanY),
+                                                    corner,
+                                                    (resizeOffsetX / threshold).roundToInt(),
+                                                    (resizeOffsetY / threshold).roundToInt(),
+                                                    totalCols,
+                                                    positionedTiles.filterNot { it.tile.id == tile.id }
+                                                        .map { GridResizeRect(it.gridX, it.gridY, it.spanX, it.spanY) }
+                                                )
+                                            } else null
                                             resizingTileId = null
+                                            resizingCorner = null
                                             resizeOffsetX = 0f
                                             resizeOffsetY = 0f
-                                            if (newSpanX != positioned.spanX || newSpanY != positioned.spanY) {
-                                                onSetTileSpans(tile.id, newSpanX, newSpanY)
+                                            if (candidate != null) {
+                                                onResizeTileToRect(tile.id, candidate.x, candidate.y,
+                                                    candidate.width, candidate.height, totalCols)
                                             }
                                         },
                                         onResizeDragCancel = {
                                             resizingTileId = null
+                                            resizingCorner = null
                                             resizeOffsetX = 0f
                                             resizeOffsetY = 0f
                                         },
@@ -976,6 +1066,67 @@ fun LumiaStartGrid(
                         }
                     }
                 }
+            }
+        }
+
+        // Edit controls are a sibling overlay, never a layout row that shifts Home tiles.
+        // Floating is placed above the selected tile; near the top/offscreen it safely
+        // falls back to an anchored toolbar outside the system navigation bar.
+        if (selectedTileOnThisPage != null &&
+            resizingTileId == null && draggingTileId == null) {
+            val activeTile = selectedTileOnThisPage
+            val selectedPosition = positionedTiles.firstOrNull { it.tile.id == activeTile.id }
+            val canConfigureWidget = remember(activeTile.id, activeTile.appWidgetId, activeTile.widgetProvider) {
+                activeTile.hasBoundOrLinkedWidget() && widgetHostManager.canReconfigureTile(activeTile)
+            } && !settings.lockHomeLayout
+            val floatingTopPx = if (rootScreenOrigin != Offset.Unspecified &&
+                gridViewportRoot != Offset.Unspecified && selectedPosition != null) {
+                gridViewportRoot.y - rootScreenOrigin.y +
+                    with(density) { (topPadding + cellStepDp * selectedPosition.gridY - 72.dp).toPx() } -
+                    scrollState.value
+            } else Float.NaN
+            val floatingTop = if (floatingTopPx.isFinite()) with(density) { floatingTopPx.toDp() } else (-1).dp
+            val useFloating = canFloatWidgetEditToolbar(settings.widgetEditToolbarMode, floatingTop, screenHeight)
+
+            Box(
+                modifier = Modifier
+                    .align(if (useFloating) Alignment.TopCenter else Alignment.BottomCenter)
+                    .then(if (useFloating) Modifier.offset(y = floatingTop)
+                        else Modifier.navigationBarsPadding().padding(bottom = widgetEditToolbarBottomPadding(isEditMode)))
+                    .padding(horizontal = 12.dp)
+                    .widthIn(max = 420.dp)
+                    .zIndex(30f)
+            ) {
+                SingleTileContextualBar(
+                    displayName = tileDisplayName(activeTile, installedApps, installedWidgets),
+                    accentColor = accent.color,
+                    canConfigure = canConfigureWidget,
+                    canRemove = !settings.lockHomeLayout,
+                    onAppearance = { appearanceTileId = activeTile.id },
+                    onWidgetSettings = { onOpenWidgetSettings(activeTile) },
+                    onRemove = {
+                        onSelectTileForEdit(null)
+                        onUnpinTile(activeTile.id)
+                    },
+                    onDone = { onSelectTileForEdit(null) }
+                )
+            }
+        }
+
+        appearanceTileId?.let { id ->
+            val target = tiles.firstOrNull { it.id == id }
+            if (target != null && selectedTileId == id && !settings.lockHomeLayout) {
+                TileAppearanceDialog(
+                    tile = target, settings = settings, accentColor = accent.color,
+                    homeColumns = totalCols,
+                    onDismiss = { appearanceTileId = null },
+                    onSave = { position, background, border ->
+                        onSaveTileAppearance(id, position, background, border)
+                        appearanceTileId = null
+                    }
+                )
+            } else {
+                LaunchedEffect(id, selectedTileId, settings.lockHomeLayout) { appearanceTileId = null }
             }
         }
 
@@ -1452,53 +1603,61 @@ fun LumiaStartGrid(
 
 @Composable
 private fun SingleTileContextualBar(
-    tile: TileEntity,
     displayName: String,
     accentColor: Color,
-    onWidgetSettings: () -> Unit
+    canConfigure: Boolean,
+    canRemove: Boolean,
+    onAppearance: () -> Unit,
+    onWidgetSettings: () -> Unit,
+    onRemove: () -> Unit,
+    onDone: () -> Unit
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xFF1C1C22).copy(alpha = 0.94f))
-            .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF1C1C22).copy(alpha = 0.96f))
+            .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp)
             .testTag("single_tile_contextual_bar"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = displayName,
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Kéo viền để đổi cỡ",
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Text(
+            text = displayName,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (canRemove) {
+            SingleTilePillAction(
+                icon = Icons.Default.AutoAwesome, label = "Giao diện",
+                bgColor = Color.White.copy(alpha = 0.10f),
+                onClick = onAppearance, testTag = "contextual_bar_tile_appearance"
             )
         }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                    SingleTilePillAction(
-                        icon = Icons.Default.Settings,
-                        label = "Cài đặt widget",
-                        bgColor = Color.White.copy(alpha = 0.12f),
-                        onClick = onWidgetSettings,
-                        testTag = "contextual_bar_widget_settings"
-                    )
-            }
+        if (canConfigure) {
+            SingleTilePillAction(
+                icon = Icons.Default.Settings, label = "Cài đặt",
+                bgColor = Color.White.copy(alpha = 0.10f),
+                onClick = onWidgetSettings, testTag = "contextual_bar_widget_settings"
+            )
+        }
+        if (canRemove) {
+            SingleTilePillAction(
+                icon = Icons.Default.Delete, label = "Bỏ ghim",
+                bgColor = Color.White.copy(alpha = 0.10f),
+                onClick = onRemove, testTag = "contextual_bar_unpin"
+            )
+        }
+        SingleTilePillAction(
+            icon = Icons.Default.Check, label = "Xong",
+            bgColor = accentColor.copy(alpha = 0.65f),
+            onClick = onDone, testTag = "contextual_bar_done"
+        )
     }
 }
 
@@ -1508,33 +1667,31 @@ private fun SingleTilePillAction(
     label: String,
     bgColor: Color,
     onClick: () -> Unit,
-    testTag: String? = null
+    testTag: String
 ) {
-    Row(
+    Column(
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(width = 58.dp, height = 52.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .clickable { onClick() }
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .clickable(role = Role.Button) { onClick() }
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .testTag(testTag),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(18.dp)
         )
         Text(
             text = label,
             color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
-
-

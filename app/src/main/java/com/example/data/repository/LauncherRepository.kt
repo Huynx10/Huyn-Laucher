@@ -43,11 +43,13 @@ import com.example.data.model.SmartFolderItem
 import com.example.data.model.SmartFolderLayoutMode
 import com.example.data.model.SystemTelemetry
 import com.example.data.model.TileEntity
+import com.example.data.model.TileIconPosition
 import com.example.data.model.TileSize
 import com.example.data.model.TileType
 import com.example.data.model.WidgetProviderItem
 import com.example.data.model.Wp10TileStyle
 import com.example.data.model.WallpaperSource
+import com.example.data.model.WidgetEditToolbarMode
 import com.example.ui.components.AppIconMemoryCache
 import com.example.ui.theme.DynamicAccentEngine
 import com.example.ui.widget.LumiaWidgetHostManager
@@ -530,6 +532,53 @@ class LauncherRepository(
         }
     }
 
+    /**
+     * F3 persistence boundary: caller resolves corner geometry, then this transaction
+     * validates the exact rectangle and writes only the selected tile.
+     * False means no write (invalid, occupied, unchanged or missing target).
+     */
+    suspend fun resizeTileToRect(
+        tileId: String, x: Int, y: Int, spanX: Int, spanY: Int, requestedColumns: Int = 0
+    ): Boolean = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            // Recheck the persisted lock at the write boundary: the UI gesture
+            // may have completed just before the user locked the Home layout.
+            if (loadSettings().lockHomeLayout) return@withTransaction false
+            val tiles = tileDao.getAllTiles()
+            val target = tiles.firstOrNull { it.id == tileId } ?: return@withTransaction false
+            // An immovable provider remains non-resizable even if a UI drag is stale
+            // or a direct caller requests a position-only rectangle update.
+            if (target.hasBoundOrLinkedWidget() && (target.widgetResizeMode and 3) == 0) {
+                return@withTransaction false
+            }
+            val columns = when (requestedColumns) {
+                0 -> if (loadSettings().showMoreTiles) 6 else 4
+                4, 6, 8 -> requestedColumns
+                else -> return@withTransaction false
+            }
+            if (x < 0 || y < 0 || spanX < 1 || spanY < 1 ||
+                x.toLong() + spanX > columns || y.toLong() + spanY > 60L
+            ) return@withTransaction false
+            val allowed = target.constrainedResizeSpans(spanX, spanY, columns)
+            if (allowed.first != spanX || allowed.second != spanY) return@withTransaction false
+            if (x == target.gridX && y == target.gridY &&
+                spanX == target.effectiveSpanX(columns) &&
+                spanY == target.effectiveSpanY()
+            ) return@withTransaction false
+            val overlaps = tiles.any { other ->
+                other.id != tileId && other.pageId == target.pageId &&
+                    other.gridX.toLong() < x.toLong() + spanX &&
+                    other.gridX.toLong() + other.effectiveSpanX(columns) > x.toLong() &&
+                    other.gridY.toLong() < y.toLong() + spanY &&
+                    other.gridY.toLong() + other.effectiveSpanY() > y.toLong()
+            }
+            if (overlaps) return@withTransaction false
+            tileDao.update(target.copy(gridX = x, gridY = y,
+                customSpanX = spanX, customSpanY = spanY))
+            true
+        }
+    }
+
     suspend fun setTileSpans(tileId: String, requestedX: Int, requestedY: Int) = withContext(Dispatchers.IO) {
         val tiles = tileDao.getAllTiles()
         val target = tiles.find { it.id == tileId } ?: return@withContext
@@ -554,6 +603,15 @@ class LauncherRepository(
     ) {
         val totalCols = if (loadSettings().showMoreTiles) 6 else 4
         val newSpanX = newSize.effectiveSpanX(totalCols)
+        val newSpanY = newSize.effectiveSpanY()
+        // Legacy size presets cannot override provider minimums or fixed axes.
+        // A widget with a custom 6x8 span must never silently shrink to 4x4.
+        if (target.hasBoundOrLinkedWidget()) {
+            if ((target.widgetResizeMode and 3) == 0 ||
+                target.constrainedResizeSpans(newSpanX, newSpanY, totalCols) !=
+                    (newSpanX to newSpanY)
+            ) return
+        }
         val clampedX = target.gridX.coerceAtLeast(0).coerceAtMost((totalCols - newSpanX).coerceAtLeast(0))
         val clampedY = target.gridY.coerceAtLeast(0)
         val resizedTarget = target.copy(size = newSize, customSpanX = 0, customSpanY = 0,
@@ -679,6 +737,21 @@ class LauncherRepository(
                 isLiveEnabled = isLiveEnabled
             )
         )
+    }
+
+    /** Atomic appearance-only update; never replaces widget bindings, grid spans or app identity. */
+    suspend fun updateTileAppearanceOverrides(
+        tileId: String, iconPosition: TileIconPosition?, showBackground: Boolean?, showBorder: Boolean?
+    ) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            if (loadSettings().lockHomeLayout) return@withTransaction
+            val target = tileDao.getAllTiles().firstOrNull { it.id == tileId } ?: return@withTransaction
+            tileDao.update(target.copy(
+                iconPositionOverride = iconPosition?.name,
+                showTileBackgroundOverride = showBackground,
+                showTileBorderOverride = showBorder
+            ))
+        }
     }
 
     /**
@@ -1896,8 +1969,7 @@ class LauncherRepository(
     }
 
     fun loadSettings(): LauncherSettings {
-        val viewModeStr = readHomeString("all_apps_view_mode", AllAppsViewMode.METRO_LIST.name)
-        val sortOrderStr = readHomeString("all_apps_sort_order", AllAppsSortOrder.NAME_ASC.name)
+        val sortOrderStr = readHomeString("all_apps_sort_order", AllAppsSortOrder.CUSTOM.name)
         val transitionStr = readHomeString("page_transition_effect", PageTransitionEffect.TURNSTILE_3D.name)
         val wp10StyleStr = try {
             prefs.getString("wp10_tile_style", Wp10TileStyle.TINTED_TRANSLUCENT.name)
@@ -1927,6 +1999,8 @@ class LauncherRepository(
             isDarkTheme = readHomeBoolean("is_dark_theme", true),
             wp10TileStyle = try { Wp10TileStyle.valueOf(wp10StyleStr) } catch (_: Exception) { Wp10TileStyle.TINTED_TRANSLUCENT },
             tileOpacity = loadTileOpacity(),
+            defaultTileIconPosition = TileIconPosition.fromStored(
+                readHomeString("default_tile_icon_position", "ORIGINAL")) ?: TileIconPosition.ORIGINAL,
             wp10RevealBorder = readHomeBoolean("wp10_reveal_border", true),
             showMoreTiles = readHomeBoolean("show_more_tiles", false),
             tileCornerRadiusDp = readHomeInt("tile_corner_radius", 2),
@@ -1936,6 +2010,10 @@ class LauncherRepository(
             pageTransitionEffect = try { PageTransitionEffect.valueOf(transitionStr) } catch (_: Exception) { PageTransitionEffect.TURNSTILE_3D },
             doubleTapToGlance = readHomeBoolean("double_tap_to_glance", true),
             lockHomeLayout = readHomeBoolean("lock_home_layout", false),
+            showEditGridGuides = readHomeBoolean("show_edit_grid_guides", false),
+            widgetEditToolbarMode = runCatching {
+                WidgetEditToolbarMode.valueOf(readHomeString("widget_edit_toolbar_mode", "ANCHORED"))
+            }.getOrDefault(WidgetEditToolbarMode.ANCHORED),
             autoArrangeTiles = readHomeBoolean("auto_arrange_tiles", false),
             fullWallpaperEnabled = readHomeBoolean("full_wallpaper_enabled", true),
             wallpaperSource = runCatching { WallpaperSource.valueOf(readHomeString("wallpaper_source", "")) }
@@ -1952,7 +2030,7 @@ class LauncherRepository(
             cloudSyncState = readHomeString("cloud_sync_state", "Đã đồng bộ cục bộ"),
             defaultHomePageId = readHomePageId(),
             showPageHeaderTitle = readHomeBoolean("show_page_header_title", false),
-            allAppsViewMode = try { AllAppsViewMode.valueOf(viewModeStr) } catch (_: Exception) { AllAppsViewMode.METRO_LIST },
+            allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
             allAppsGridColumns = readHomeInt("all_apps_grid_columns", 4).coerceIn(2, 8),
             allAppsSortOrder = try { AllAppsSortOrder.valueOf(sortOrderStr) } catch (_: Exception) { AllAppsSortOrder.NAME_ASC },
             allAppsShowSearchBar = readHomeBoolean("all_apps_show_search_bar", true),
@@ -1983,6 +2061,7 @@ class LauncherRepository(
             .putInt("dynamic_swatch_index", settings.dynamicSwatchIndex.coerceIn(0, 3))
             .putBoolean("is_dark_theme", settings.isDarkTheme)
             .putString("wp10_tile_style", settings.wp10TileStyle.name)
+            .putString("default_tile_icon_position", settings.defaultTileIconPosition.name)
             .putFloat("tile_opacity", settings.tileOpacity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.45f)
             .putBoolean("wp10_reveal_border", settings.wp10RevealBorder)
             .putBoolean("show_more_tiles", settings.showMoreTiles)
@@ -1993,6 +2072,8 @@ class LauncherRepository(
             .putString("page_transition_effect", settings.pageTransitionEffect.name)
             .putBoolean("double_tap_to_glance", settings.doubleTapToGlance)
             .putBoolean("lock_home_layout", settings.lockHomeLayout)
+            .putBoolean("show_edit_grid_guides", settings.showEditGridGuides)
+            .putString("widget_edit_toolbar_mode", settings.widgetEditToolbarMode.name)
             .putBoolean("auto_arrange_tiles", settings.autoArrangeTiles)
             .putBoolean("full_wallpaper_enabled", settings.fullWallpaperEnabled)
             .putString("wallpaper_source", settings.wallpaperSource.name)
@@ -2008,7 +2089,7 @@ class LauncherRepository(
             .putString("cloud_sync_state", settings.cloudSyncState)
             .putString("default_home_page_id", settings.defaultHomePageId)
             .putBoolean("show_page_header_title", settings.showPageHeaderTitle)
-            .putString("all_apps_view_mode", settings.allAppsViewMode.name)
+            .putString("all_apps_view_mode", AllAppsViewMode.ONE_UI_GRID.name)
             .putInt("all_apps_grid_columns", settings.allAppsGridColumns)
             .putString("all_apps_sort_order", settings.allAppsSortOrder.name)
             .putBoolean("all_apps_show_search_bar", settings.allAppsShowSearchBar)
@@ -2043,6 +2124,7 @@ class LauncherRepository(
             put("dynamicSwatchIndex", settings.dynamicSwatchIndex)
             put("isDarkTheme", settings.isDarkTheme)
             put("wp10TileStyle", settings.wp10TileStyle.name)
+            put("defaultTileIconPosition", settings.defaultTileIconPosition.name)
             put("tileOpacity", settings.tileOpacity.toDouble())
             put("wp10RevealBorder", settings.wp10RevealBorder)
             put("showMoreTiles", settings.showMoreTiles)
@@ -2053,6 +2135,8 @@ class LauncherRepository(
             put("pageTransitionEffect", settings.pageTransitionEffect.name)
             put("doubleTapToGlance", settings.doubleTapToGlance)
             put("lockHomeLayout", settings.lockHomeLayout)
+            put("showEditGridGuides", settings.showEditGridGuides)
+            put("widgetEditToolbarMode", settings.widgetEditToolbarMode.name)
             put("autoArrangeTiles", settings.autoArrangeTiles)
             put("fullWallpaperEnabled", settings.fullWallpaperEnabled)
             put("turnstileAnimationEnabled", settings.turnstileAnimationEnabled)
@@ -2066,7 +2150,7 @@ class LauncherRepository(
             put("quickNotes", settings.quickNotes)
             put("defaultHomePageId", settings.defaultHomePageId)
             put("showPageHeaderTitle", settings.showPageHeaderTitle)
-            put("allAppsViewMode", settings.allAppsViewMode.name)
+            put("allAppsViewMode", AllAppsViewMode.ONE_UI_GRID.name)
             put("allAppsGridColumns", settings.allAppsGridColumns)
             put("allAppsSortOrder", settings.allAppsSortOrder.name)
             put("allAppsShowSearchBar", settings.allAppsShowSearchBar)
@@ -2104,6 +2188,9 @@ class LauncherRepository(
                     tile.launcherUserSerial?.let { put("launcherUserSerial", it) }
                 }
                 put("size", tile.size.name)
+                tile.iconPositionOverride?.let { put("iconPositionOverride", it) }
+                tile.showTileBackgroundOverride?.let { put("showTileBackgroundOverride", it) }
+                tile.showTileBorderOverride?.let { put("showTileBorderOverride", it) }
                 put("customSpanX", tile.customSpanX)
                 put("customSpanY", tile.customSpanY)
                 put("orderIndex", tile.orderIndex)
@@ -2205,6 +2292,8 @@ class LauncherRepository(
                     isDarkTheme = s.optBoolean("isDarkTheme", cur.isDarkTheme),
                     wp10TileStyle = try { Wp10TileStyle.valueOf(s.optString("wp10TileStyle", cur.wp10TileStyle.name)) } catch (_: Exception) { cur.wp10TileStyle },
                     tileOpacity = s.optDouble("tileOpacity", cur.tileOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
+                    defaultTileIconPosition = TileIconPosition.fromStored(
+                        s.opt("defaultTileIconPosition") as? String) ?: TileIconPosition.ORIGINAL,
                     wp10RevealBorder = s.optBoolean("wp10RevealBorder", cur.wp10RevealBorder),
                     showMoreTiles = s.optBoolean("showMoreTiles", cur.showMoreTiles),
                     tileCornerRadiusDp = s.optInt("tileCornerRadiusDp", cur.tileCornerRadiusDp),
@@ -2214,6 +2303,10 @@ class LauncherRepository(
                     pageTransitionEffect = try { PageTransitionEffect.valueOf(s.optString("pageTransitionEffect", cur.pageTransitionEffect.name)) } catch (_: Exception) { cur.pageTransitionEffect },
                     doubleTapToGlance = s.optBoolean("doubleTapToGlance", cur.doubleTapToGlance),
                     lockHomeLayout = s.optBoolean("lockHomeLayout", s.optBoolean("lock_home_layout", cur.lockHomeLayout)),
+                    showEditGridGuides = s.optBoolean("showEditGridGuides", cur.showEditGridGuides),
+                    widgetEditToolbarMode = runCatching {
+                        WidgetEditToolbarMode.valueOf(s.optString("widgetEditToolbarMode", cur.widgetEditToolbarMode.name))
+                    }.getOrDefault(cur.widgetEditToolbarMode),
                     autoArrangeTiles = s.optBoolean("autoArrangeTiles", cur.autoArrangeTiles),
                     fullWallpaperEnabled = s.optBoolean("fullWallpaperEnabled", cur.fullWallpaperEnabled),
                     turnstileAnimationEnabled = s.optBoolean("turnstileAnimationEnabled", cur.turnstileAnimationEnabled),
@@ -2233,7 +2326,7 @@ class LauncherRepository(
                     quickNotes = s.optString("quickNotes", cur.quickNotes),
                     defaultHomePageId = s.optString("defaultHomePageId", cur.defaultHomePageId),
                     showPageHeaderTitle = s.optBoolean("showPageHeaderTitle", cur.showPageHeaderTitle),
-                    allAppsViewMode = try { AllAppsViewMode.valueOf(s.optString("allAppsViewMode", cur.allAppsViewMode.name)) } catch (_: Exception) { cur.allAppsViewMode },
+                    allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
                     allAppsGridColumns = s.optInt("allAppsGridColumns", cur.allAppsGridColumns),
                     allAppsSortOrder = try { AllAppsSortOrder.valueOf(s.optString("allAppsSortOrder", cur.allAppsSortOrder.name)) } catch (_: Exception) { cur.allAppsSortOrder },
                     allAppsShowSearchBar = s.optBoolean("allAppsShowSearchBar", cur.allAppsShowSearchBar),
@@ -2291,7 +2384,11 @@ class LauncherRepository(
                             launcherUserSerial = importedIdentity.second,
                             launcherIdentityState = importedIdentity.third,
                             size = parsedSize,
-                            customSpanX = obj.optInt("customSpanX", 0).coerceIn(0, 6),
+                            iconPositionOverride = TileIconPosition.fromStored(
+                                obj.opt("iconPositionOverride") as? String)?.name,
+                            showTileBackgroundOverride = obj.opt("showTileBackgroundOverride") as? Boolean,
+                            showTileBorderOverride = obj.opt("showTileBorderOverride") as? Boolean,
+                            customSpanX = obj.optInt("customSpanX", 0).coerceIn(0, 8),
                             customSpanY = obj.optInt("customSpanY", 0).coerceIn(0, 8),
                             orderIndex = obj.optInt("orderIndex", i),
                             pageId = obj.optString("pageId", "page_home_1"),
@@ -2303,8 +2400,8 @@ class LauncherRepository(
                             isLiveEnabled = obj.optBoolean("isLiveEnabled", true),
                             appWidgetId = restoredWidgetId,
                             widgetProvider = parsedProvider,
-                            widgetMinSpanX = obj.optInt("widgetMinSpanX", 1).coerceIn(1, 4),
-                            widgetMinSpanY = obj.optInt("widgetMinSpanY", 1).coerceIn(1, 4),
+                            widgetMinSpanX = obj.optInt("widgetMinSpanX", 1).coerceIn(1, 8),
+                            widgetMinSpanY = obj.optInt("widgetMinSpanY", 1).coerceIn(1, 8),
                             widgetResizeMode = obj.optInt("widgetResizeMode", 3)
                         )
                     )

@@ -48,6 +48,17 @@ enum class TileSize(val spanX: Int, val spanY: Int) {
     }
 }
 
+// ORIGINAL retains the size-specific legacy layout. Null per-tile override inherits Home settings.
+enum class TileIconPosition {
+    ORIGINAL, TOP_START, TOP_CENTER, TOP_END, CENTER_START, CENTER, CENTER_END,
+    BOTTOM_START, BOTTOM_CENTER, BOTTOM_END;
+
+    companion object {
+        fun fromStored(value: String?): TileIconPosition? =
+            entries.firstOrNull { it.name == value }
+    }
+}
+
 enum class TileType {
     APP,
     WIDGET,
@@ -136,6 +147,9 @@ data class SmartFolderConfig(
                         put("colorOverrideHex", tile.colorOverrideHex ?: org.json.JSONObject.NULL)
                         put("notificationCount", tile.notificationCount)
                         put("isLiveEnabled", tile.isLiveEnabled)
+                        tile.iconPositionOverride?.let { put("iconPositionOverride", it) }
+                        tile.showTileBackgroundOverride?.let { put("showTileBackgroundOverride", it) }
+                        tile.showTileBorderOverride?.let { put("showTileBorderOverride", it) }
                     })
                 }
             }
@@ -198,7 +212,7 @@ data class SmartFolderConfig(
                                     packageName = itemObj.optString("packageName", ""),
                                     tileType = itemType,
                                     size = originalSize,
-                                    customSpanX = source.optInt("customSpanX", 0).coerceIn(0, 6),
+                                    customSpanX = source.optInt("customSpanX", 0).coerceIn(0, 8),
                                     customSpanY = source.optInt("customSpanY", 0).coerceIn(0, 8),
                                     orderIndex = source.optInt("orderIndex", 0),
                                     pageId = tile.pageId,
@@ -208,7 +222,11 @@ data class SmartFolderConfig(
                                         else source.optString("colorOverrideHex"),
                                     customIconName = itemObj.optString("customIconName", ""),
                                     notificationCount = source.optInt("notificationCount", 0),
-                                    isLiveEnabled = source.optBoolean("isLiveEnabled", true)
+                                    isLiveEnabled = source.optBoolean("isLiveEnabled", true),
+                                    iconPositionOverride = TileIconPosition.fromStored(
+                                        source.opt("iconPositionOverride") as? String)?.name,
+                                    showTileBackgroundOverride = source.opt("showTileBackgroundOverride") as? Boolean,
+                                    showTileBorderOverride = source.opt("showTileBorderOverride") as? Boolean
                                 )
                             }
                             itemsList.add(
@@ -384,6 +402,7 @@ enum class AllAppsViewMode(val label: String) {
 }
 
 enum class AllAppsSortOrder(val label: String) {
+    CUSTOM("Thứ tự tùy chỉnh"),
     NAME_ASC("Tên (A → Z)"),
     NAME_DESC("Tên (Z → A)"),
     USER_FIRST("Ứng dụng cá nhân trước")
@@ -470,8 +489,14 @@ data class TileEntity(
     val customSpanY: Int = 0,
     val launcherComponent: String? = null,
     val launcherUserSerial: Long? = null,
-    @ColumnInfo(defaultValue = "'LEGACY'") val launcherIdentityState: String = "LEGACY"
+    @ColumnInfo(defaultValue = "'LEGACY'") val launcherIdentityState: String = "LEGACY",
+    val iconPositionOverride: String? = null,
+    val showTileBackgroundOverride: Boolean? = null,
+    val showTileBorderOverride: Boolean? = null
 ) {
+    fun resolvedIconPosition(settings: LauncherSettings): TileIconPosition =
+        TileIconPosition.fromStored(iconPositionOverride) ?: settings.defaultTileIconPosition
+
     fun effectiveSpanX(totalCols: Int): Int =
         (customSpanX.takeIf { it > 0 } ?: size.spanX).coerceIn(1, totalCols)
 
@@ -497,8 +522,8 @@ data class TileEntity(
         if (!hasBoundOrLinkedWidget()) {
             return TileSize.entries
         }
-        val minX = widgetMinSpanX.coerceIn(1, 4)
-        val minY = widgetMinSpanY.coerceIn(1, 4)
+        val minX = widgetMinSpanX.coerceAtLeast(1)
+        val minY = widgetMinSpanY.coerceAtLeast(1)
         val canResizeH = (widgetResizeMode and 1) != 0
         val canResizeV = (widgetResizeMode and 2) != 0
 
@@ -515,7 +540,9 @@ data class TileEntity(
         return if (matching.isNotEmpty()) {
             (matching + size).distinct().sortedBy { it.ordinal }
         } else {
-            listOf(TileSize.MEDIUM, TileSize.WIDE, TileSize.LARGE)
+            // No legacy preset can fit a provider exceeding 4x4; keep the existing
+            // size as a stable sentinel rather than exposing undersized choices.
+            listOf(size)
         }
     }
 }
@@ -788,6 +815,9 @@ data class AppFolder(
 
 enum class WallpaperSource { SYSTEM, CUSTOM, LUMIA }
 
+/** Position of the single-tile edit toolbar. */
+enum class WidgetEditToolbarMode { ANCHORED, FLOATING }
+
 @Immutable
 data class LauncherSettings(
     val accentColorHex: String = "#0078D7", // Lumia Cyan
@@ -806,6 +836,8 @@ data class LauncherSettings(
     val pageTransitionEffect: PageTransitionEffect = PageTransitionEffect.TURNSTILE_3D,
     val doubleTapToGlance: Boolean = true,
     val lockHomeLayout: Boolean = false,
+    val showEditGridGuides: Boolean = false,
+    val widgetEditToolbarMode: WidgetEditToolbarMode = WidgetEditToolbarMode.ANCHORED,
     val autoArrangeTiles: Boolean = false,
     val fullWallpaperEnabled: Boolean = true,
     val wallpaperSource: WallpaperSource = WallpaperSource.SYSTEM,
@@ -821,16 +853,17 @@ data class LauncherSettings(
     val cloudSyncState: String = "Đã đồng bộ cục bộ",
     val defaultHomePageId: String = "page_home_1",
     val showPageHeaderTitle: Boolean = false,
-    val allAppsViewMode: AllAppsViewMode = AllAppsViewMode.METRO_LIST,
+    val allAppsViewMode: AllAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
     val allAppsGridColumns: Int = 4,
-    val allAppsSortOrder: AllAppsSortOrder = AllAppsSortOrder.NAME_ASC,
+    val allAppsSortOrder: AllAppsSortOrder = AllAppsSortOrder.CUSTOM,
     val allAppsShowSearchBar: Boolean = true,
     val allAppsShowLetterHeaders: Boolean = true,
     val allAppsCategorizedEnabled: Boolean = true,
     val allAppsGroupByCategory: Boolean = false,
     val customAppCategories: Map<String, String> = emptyMap(),
     val appDrawerFolders: List<AppFolder> = emptyList(),
-    val appDrawerCustomOrder: List<String> = emptyList()
+    val appDrawerCustomOrder: List<String> = emptyList(),
+    val defaultTileIconPosition: TileIconPosition = TileIconPosition.ORIGINAL
 ) {
     fun isBatterySaverActive(telemetry: SystemTelemetry): Boolean {
         return when (batterySaverMode) {

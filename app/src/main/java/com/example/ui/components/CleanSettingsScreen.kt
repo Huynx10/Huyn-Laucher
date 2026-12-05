@@ -159,17 +159,9 @@ fun CleanSettingsScreen(
                             }) }
                     }
                     CleanSection.APPS -> {
-                        item { Heading("Kiểu hiển thị") }
-                        item { SettingAction("Danh sách A–Z",
-                            if (settings.allAppsViewMode == AllAppsViewMode.METRO_LIST) "Đang dùng" else "Chuyển sang danh sách",
-                            { onSaveSettings(settings.copy(allAppsViewMode = AllAppsViewMode.METRO_LIST)) }) }
-                        item { SettingAction("Lưới ứng dụng",
-                            if (settings.allAppsViewMode == AllAppsViewMode.ONE_UI_GRID) "Đang dùng" else "Chuyển sang lưới",
-                            { onSaveSettings(settings.copy(allAppsViewMode = AllAppsViewMode.ONE_UI_GRID)) }) }
+                        item { Heading("Lưới ứng dụng") }
+                        item { Hint("Nhấn giữ và kéo chồng hai ứng dụng để tạo thư mục.") }
                         item { Heading("Tùy chọn") }
-                        item { SettingToggle("Chữ cái A–Z", null, settings.allAppsShowLetterHeaders) {
-                            onSaveSettings(settings.copy(allAppsShowLetterHeaders = it))
-                        } }
                         item { SettingToggle("Dùng biểu tượng ứng dụng gốc", null, settings.useRealAppIcons) {
                             onSaveSettings(settings.copy(useRealAppIcons = it))
                         } }

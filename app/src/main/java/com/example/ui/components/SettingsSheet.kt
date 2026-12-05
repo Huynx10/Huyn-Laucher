@@ -111,6 +111,8 @@ import com.example.data.model.AllAppsViewMode
 import com.example.data.model.BatterySaverMode
 import com.example.data.model.DynamicAccentMode
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
+import com.example.data.model.WidgetEditToolbarMode
 import com.example.data.model.WallpaperSource
 import com.example.data.model.PageTransitionEffect
 import com.example.data.model.SystemTelemetry
@@ -198,10 +200,13 @@ fun SettingsSheet(
     var tileCornerRadius by remember(settings.tileCornerRadiusDp) { mutableIntStateOf(settings.tileCornerRadiusDp) }
     var tileSpacingDp by remember(settings.tileSpacingDp) { mutableIntStateOf(settings.tileSpacingDp) }
     var useRealAppIcons by remember(settings.useRealAppIcons) { mutableStateOf(settings.useRealAppIcons) }
+    var defaultTileIconPosition by remember(settings.defaultTileIconPosition) { mutableStateOf(settings.defaultTileIconPosition) }
     var miuiGlassBorder by remember(settings.miuiGlassBorder) { mutableStateOf(settings.miuiGlassBorder) }
     var pageTransition by remember(settings.pageTransitionEffect) { mutableStateOf(settings.pageTransitionEffect) }
     var doubleTapToGlance by remember(settings.doubleTapToGlance) { mutableStateOf(settings.doubleTapToGlance) }
     var lockHomeLayout by remember(settings.lockHomeLayout) { mutableStateOf(settings.lockHomeLayout) }
+    var showEditGridGuides by remember(settings.showEditGridGuides) { mutableStateOf(settings.showEditGridGuides) }
+    var widgetEditToolbarMode by remember(settings.widgetEditToolbarMode) { mutableStateOf(settings.widgetEditToolbarMode) }
     var autoArrangeTiles by remember(settings.autoArrangeTiles) { mutableStateOf(settings.autoArrangeTiles) }
     var wallpaperSource by remember(settings.wallpaperSource) { mutableStateOf(settings.wallpaperSource) }
     var wallpaperIndex by remember(settings.wallpaperGradientIndex) { mutableIntStateOf(settings.wallpaperGradientIndex) }
@@ -212,11 +217,9 @@ fun SettingsSheet(
     var batterySaverThreshold by remember(settings.batterySaverThresholdPct) { mutableIntStateOf(settings.batterySaverThresholdPct) }
     var autoOptimizeBgApps by remember(settings.autoOptimizeBackgroundApps) { mutableStateOf(settings.autoOptimizeBackgroundApps) }
     var showPageHeaderTitle by remember(settings.showPageHeaderTitle) { mutableStateOf(settings.showPageHeaderTitle) }
-    var allAppsViewMode by remember(settings.allAppsViewMode) { mutableStateOf(settings.allAppsViewMode) }
     var allAppsGridColumns by remember(settings.allAppsGridColumns) { mutableIntStateOf(settings.allAppsGridColumns) }
     var allAppsSortOrder by remember(settings.allAppsSortOrder) { mutableStateOf(settings.allAppsSortOrder) }
     var allAppsShowSearchBar by remember(settings.allAppsShowSearchBar) { mutableStateOf(settings.allAppsShowSearchBar) }
-    var allAppsShowLetterHeaders by remember(settings.allAppsShowLetterHeaders) { mutableStateOf(settings.allAppsShowLetterHeaders) }
     var allAppsCategorizedEnabled by remember(settings.allAppsCategorizedEnabled) { mutableStateOf(settings.allAppsCategorizedEnabled) }
     var quickNoteText by remember(settings.quickNotes) { mutableStateOf(settings.quickNotes) }
 
@@ -311,10 +314,13 @@ fun SettingsSheet(
                 tileCornerRadiusDp = tileCornerRadius,
                 tileSpacingDp = tileSpacingDp,
                 useRealAppIcons = useRealAppIcons,
+                defaultTileIconPosition = defaultTileIconPosition,
                 miuiGlassBorder = miuiGlassBorder,
                 pageTransitionEffect = pageTransition,
                 doubleTapToGlance = doubleTapToGlance,
                 lockHomeLayout = lockHomeLayout,
+                showEditGridGuides = showEditGridGuides,
+                widgetEditToolbarMode = widgetEditToolbarMode,
                 autoArrangeTiles = autoArrangeTiles,
                 wallpaperSource = wallpaperSource,
                 wallpaperGradientIndex = wallpaperIndex,
@@ -325,11 +331,10 @@ fun SettingsSheet(
                 batterySaverThresholdPct = batterySaverThreshold,
                 autoOptimizeBackgroundApps = autoOptimizeBgApps,
                 showPageHeaderTitle = showPageHeaderTitle,
-                allAppsViewMode = allAppsViewMode,
+                allAppsViewMode = AllAppsViewMode.ONE_UI_GRID,
                 allAppsGridColumns = allAppsGridColumns,
                 allAppsSortOrder = allAppsSortOrder,
                 allAppsShowSearchBar = allAppsShowSearchBar,
-                allAppsShowLetterHeaders = allAppsShowLetterHeaders,
                 allAppsCategorizedEnabled = allAppsCategorizedEnabled,
                 quickNotes = quickNoteText
             )
@@ -820,6 +825,21 @@ fun SettingsSheet(
                                     }
                                 )
 
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Vị trí icon mặc định", color = Color.White, fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Áp dụng cho các ô dùng mặc định; không đổi nội dung tiện ích Android.",
+                                    color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                                TileIconPositionPicker(
+                                    selected = defaultTileIconPosition,
+                                    allowInherit = false,
+                                    accentColor = accent.color,
+                                    onSelect = { value ->
+                                        defaultTileIconPosition = value ?: TileIconPosition.ORIGINAL
+                                        applyChanges()
+                                    }
+                                )
+
                                 LiveSliderRow(
                                     label = "Bo góc ô",
                                     valueText = "${tileCornerRadius}dp",
@@ -891,6 +911,53 @@ fun SettingsSheet(
                                         applyChanges()
                                     }
                                 )
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
+                                MinimalSwitchRow(
+                                    title = "Hiển thị khung ô khi chỉnh sửa",
+                                    subtitle = "Hiện lưới gợi ý; ô đang chọn vẫn có viền riêng",
+                                    checked = showEditGridGuides,
+                                    accentColor = accent.color,
+                                    onCheckedChange = {
+                                        showEditGridGuides = it
+                                        applyChanges()
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Thanh công cụ khi chỉnh sửa",
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 12.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WidgetEditToolbarMode.entries.forEach { mode ->
+                                        val isSelected = widgetEditToolbarMode == mode
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isSelected) accent.color else Color.White.copy(alpha = 0.08f))
+                                                .clickable(role = androidx.compose.ui.semantics.Role.RadioButton) {
+                                                    widgetEditToolbarMode = mode
+                                                    applyChanges()
+                                                }
+                                                .semantics { selected = isSelected }
+                                                .testTag("widget_edit_toolbar_mode_" + mode.name.lowercase()),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (mode == WidgetEditToolbarMode.ANCHORED) "Neo dưới" else "Nổi",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
@@ -941,39 +1008,7 @@ fun SettingsSheet(
 
                     SettingsCategoryTab.APP_DRAWER -> {
                         item {
-                            MinimalGroupCard(title = "DANH SÁCH ỨNG DỤNG") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    AllAppsViewMode.entries.forEach { mode ->
-                                        val isSelected = allAppsViewMode == mode
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    if (isSelected) accent.color
-                                                    else Color.White.copy(alpha = 0.07f)
-                                                )
-                                                .clickable {
-                                                    allAppsViewMode = mode
-                                                    applyChanges()
-                                                }
-                                                .padding(vertical = 9.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = mode.label,
-                                                color = Color.White,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = allAppsViewMode == AllAppsViewMode.ONE_UI_GRID) {
+                            MinimalGroupCard(title = "LƯỚI ỨNG DỤNG") {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1011,20 +1046,8 @@ fun SettingsSheet(
                                             }
                                         }
                                     }
-                                }
-
+ 
                                 Spacer(modifier = Modifier.height(10.dp))
-                                MinimalSwitchRow(
-                                    title = "Hiện chữ cái A–Z",
-                                    subtitle = "Chia ứng dụng theo chữ cái",
-                                    checked = allAppsShowLetterHeaders,
-                                    accentColor = accent.color,
-                                    onCheckedChange = {
-                                        allAppsShowLetterHeaders = it
-                                        applyChanges()
-                                    }
-                                )
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.06f), modifier = Modifier.padding(vertical = 6.dp))
                                 MinimalSwitchRow(
                                     title = "Lọc theo nhóm",
                                     subtitle = "Tìm nhanh ứng dụng theo nhóm",

@@ -17,6 +17,7 @@ import com.example.data.model.AppCategory
 import com.example.data.model.AppItem
 import com.example.data.model.LauncherPage
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
 import com.example.data.model.PageType
 import com.example.data.model.SmartFolderConfig
 import com.example.data.model.SystemTelemetry
@@ -101,6 +102,7 @@ internal fun LauncherSettings.mergeAdvancedEdits(
     tileCornerRadiusDp = if (edited.tileCornerRadiusDp != baseline.tileCornerRadiusDp) edited.tileCornerRadiusDp else tileCornerRadiusDp,
     tileSpacingDp = if (edited.tileSpacingDp != baseline.tileSpacingDp) edited.tileSpacingDp else tileSpacingDp,
     useRealAppIcons = if (edited.useRealAppIcons != baseline.useRealAppIcons) edited.useRealAppIcons else useRealAppIcons,
+    defaultTileIconPosition = if (edited.defaultTileIconPosition != baseline.defaultTileIconPosition) edited.defaultTileIconPosition else defaultTileIconPosition,
     miuiGlassBorder = if (edited.miuiGlassBorder != baseline.miuiGlassBorder) edited.miuiGlassBorder else miuiGlassBorder,
     pageTransitionEffect = if (edited.pageTransitionEffect != baseline.pageTransitionEffect) edited.pageTransitionEffect else pageTransitionEffect,
     doubleTapToGlance = if (edited.doubleTapToGlance != baseline.doubleTapToGlance) edited.doubleTapToGlance else doubleTapToGlance,
@@ -115,7 +117,7 @@ internal fun LauncherSettings.mergeAdvancedEdits(
     batterySaverThresholdPct = if (edited.batterySaverThresholdPct != baseline.batterySaverThresholdPct) edited.batterySaverThresholdPct else batterySaverThresholdPct,
     autoOptimizeBackgroundApps = if (edited.autoOptimizeBackgroundApps != baseline.autoOptimizeBackgroundApps) edited.autoOptimizeBackgroundApps else autoOptimizeBackgroundApps,
     showPageHeaderTitle = if (edited.showPageHeaderTitle != baseline.showPageHeaderTitle) edited.showPageHeaderTitle else showPageHeaderTitle,
-    allAppsViewMode = if (edited.allAppsViewMode != baseline.allAppsViewMode) edited.allAppsViewMode else allAppsViewMode,
+    allAppsViewMode = com.example.data.model.AllAppsViewMode.ONE_UI_GRID,
     allAppsGridColumns = if (edited.allAppsGridColumns != baseline.allAppsGridColumns) edited.allAppsGridColumns else allAppsGridColumns,
     allAppsSortOrder = if (edited.allAppsSortOrder != baseline.allAppsSortOrder) edited.allAppsSortOrder else allAppsSortOrder,
     allAppsShowSearchBar = if (edited.allAppsShowSearchBar != baseline.allAppsShowSearchBar) edited.allAppsShowSearchBar else allAppsShowSearchBar,
@@ -617,9 +619,26 @@ class LauncherViewModel(
         viewModelScope.launch { repository.setTileSpans(tileId, spanX, spanY) }
     }
 
+    /** One completed gesture invokes exactly one atomic rectangle update. */
+    fun resizeTileToRect(tileId: String, x: Int, y: Int, spanX: Int, spanY: Int, columns: Int) {
+        if (_settings.value.lockHomeLayout) return
+        viewModelScope.launch {
+            repository.resizeTileToRect(tileId, x, y, spanX, spanY, columns)
+        }
+    }
+
     fun groupHomeTilesManually(sourceId: String, targetId: String) {
         if (_settings.value.lockHomeLayout) return
         viewModelScope.launch { repository.groupHomeTilesManually(sourceId, targetId) }
+    }
+
+    fun updateTileAppearanceOverrides(
+        tileId: String, position: TileIconPosition?, background: Boolean?, border: Boolean?
+    ) {
+        if (_settings.value.lockHomeLayout) return
+        viewModelScope.launch {
+            repository.updateTileAppearanceOverrides(tileId, position, background, border)
+        }
     }
 
     fun updateTileCustomization(

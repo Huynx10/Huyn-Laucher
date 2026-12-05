@@ -53,7 +53,7 @@ class P1BRoomMigrationTest {
         fun open(): LumiaDatabase = Room.databaseBuilder(context, LumiaDatabase::class.java, dbName)
             .addMigrations(LumiaDatabase.MIGRATION_1_4, LumiaDatabase.MIGRATION_2_4,
                 LumiaDatabase.MIGRATION_3_4, LumiaDatabase.MIGRATION_4_5,
-                LumiaDatabase.MIGRATION_5_6)
+                LumiaDatabase.MIGRATION_5_6, LumiaDatabase.MIGRATION_6_7)
             .allowMainThreadQueries().build()
 
         val migrated = open()
@@ -64,6 +64,9 @@ class P1BRoomMigrationTest {
             assertEquals("LEGACY", it.launcherIdentityState)
             assertNull(it.launcherComponent)
             assertNull(it.launcherUserSerial)
+            assertNull(it.iconPositionOverride)
+            assertNull(it.showTileBackgroundOverride)
+            assertNull(it.showTileBorderOverride)
             assertEquals("page_home_2", it.pageId)
         }
         assertEquals(TileType.APP, rows.single { it.id == "legacy_app" }.tileType)

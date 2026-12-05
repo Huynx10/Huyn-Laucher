@@ -9,7 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.TileEntity
 
-@Database(entities = [TileEntity::class], version = 6, exportSchema = false)
+@Database(entities = [TileEntity::class], version = 7, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class LumiaDatabase : RoomDatabase() {
     abstract fun tileDao(): TileDao
@@ -52,6 +52,15 @@ abstract class LumiaDatabase : RoomDatabase() {
             }
         }
 
+        // Nullable overrides preserve existing appearance and permit inheriting global settings.
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tiles` ADD COLUMN `iconPositionOverride` TEXT")
+                db.execSQL("ALTER TABLE `tiles` ADD COLUMN `showTileBackgroundOverride` INTEGER")
+                db.execSQL("ALTER TABLE `tiles` ADD COLUMN `showTileBorderOverride` INTEGER")
+            }
+        }
+
         fun migrateTilesTableColumnsSafely(db: SupportSQLiteDatabase) {
             val existingColumns = mutableSetOf<String>()
             db.query("PRAGMA table_info(`tiles`)").use { cursor ->
@@ -91,7 +100,7 @@ abstract class LumiaDatabase : RoomDatabase() {
                     LumiaDatabase::class.java,
                     "lumia_launcher_db"
                 )
-                    .addMigrations(MIGRATION_1_4, MIGRATION_2_4, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_4, MIGRATION_2_4, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                 INSTANCE = instance
                 instance
