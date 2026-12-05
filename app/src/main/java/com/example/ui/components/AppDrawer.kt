@@ -110,6 +110,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -125,8 +126,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -163,6 +166,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -205,16 +209,18 @@ private suspend fun PointerInputScope.detectDrawerDragAfterLongPress(
                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                 if (event.changes.count { it.pressed } > 1) break
                 if (!change.pressed) {
-                    change.consume()
-                    onRelease()
-                    released = true
+                    if (event.type == PointerEventType.Release) {
+                        onMove(change.position)
+                        change.consume()
+                        onRelease()
+                        released = true
+                    }
                     break
                 }
                 if (change.position != lastPosition) {
-                    val delta = change.position - lastPosition
                     lastPosition = change.position
                     change.consume()
-                    onMove(delta)
+                    onMove(change.position)
                 }
             }
         } finally {
@@ -262,6 +268,8 @@ fun AppDrawer(
     onMutateSettings: ((LauncherSettings) -> LauncherSettings) -> LauncherSettings,
     onEnterEditMode: () -> Unit = {},
     onOpenDrawerSettings: () -> Unit = onEnterEditMode,
+    isDrawerVisible: Boolean = true,
+    onDrawerPageEdgesChanged: (Boolean, Boolean) -> Unit = { _, _ -> },
     // The parent pager keeps this session alive when a Lazy source is disposed.
     onAppDragStart: (AppItem, Offset) -> Unit = { _, _ -> },
     onAppDragEnd: (AppItem) -> Boolean = { false },
@@ -287,6 +295,14 @@ fun AppDrawer(
 
     // Bounds tracking for Grid View drag-and-drop grouping & reordering (plain maps so scrolling never triggers snapshot state writes)
     var rootBoxPosition by remember { mutableStateOf(Offset.Zero) }
+    var rootWidthPx by remember { mutableStateOf(0f) }
+    var visibleDrawerPage by remember { mutableStateOf(0) }
+    var dragSourcePage by remember { mutableStateOf(0) }
+    var visiblePageKeys by remember { mutableStateOf<Set<String>?>(null) }
+    var drawerPageChanging by remember { mutableStateOf(false) }
+    var innerPagingActive by remember { mutableStateOf(false) }
+    val latestPageEdges by rememberUpdatedState(onDrawerPageEdgesChanged)
+    DisposableEffect(Unit) { onDispose { latestPageEdges(false, false) } }
     val gridItemBounds = remember(isAndroidSearchMode) { mutableMapOf<String, Rect>() }
 
     var draggingEntry by remember { mutableStateOf<GridDrawerEntry?>(null) }
@@ -565,8 +581,8 @@ fun AppDrawer(
     }
 
     fun updateDragHoverTarget(fingerRootPos: Offset, dragged: GridDrawerEntry) {
-        // Search is a filtered view, never an ordering/grouping authority.
-        if (isAndroidSearchMode) {
+        // Never resolve a target on a hidden page or while a new viewport is being measured.
+        if (isAndroidSearchMode || drawerPageChanging || !isDrawerVisible) {
             hoveredCenterKey = null
             centerHoverSinceMs = 0L
             hoveredTargetKey = null
@@ -574,7 +590,9 @@ fun AppDrawer(
             return
         }
         val hitEntry = gridItemBounds.entries.firstOrNull { (key, rect) ->
-            key != dragged.key && rect.contains(fingerRootPos) && gridEntries.any { it.key == key }
+            key != dragged.key && (visiblePageKeys?.contains(key) != false) &&
+                rect.width > 0f && rect.height > 0f && rect.contains(fingerRootPos) &&
+                gridEntries.any { it.key == key }
         }
         hoveredTargetKey = hitEntry?.key
         val targetApp = gridEntries.firstOrNull { it.key == hitEntry?.key } as? GridDrawerEntry.AppEntry
@@ -618,7 +636,7 @@ fun AppDrawer(
     }
 
     fun commitGridDrop(dragged: GridDrawerEntry) {
-        if (isAndroidSearchMode) return
+        if (isAndroidSearchMode || drawerPageChanging || !isDrawerVisible) return
         val app = (dragged as? GridDrawerEntry.AppEntry)?.app
         when (activeDropIntent) {
             GridDropIntent.GROUP_INTO_FOLDER -> if (app != null) {
@@ -640,6 +658,14 @@ fun AppDrawer(
         }
     }
 
+    LaunchedEffect(innerPagingActive, isAndroidSearchMode, isDrawerVisible) {
+        if (!innerPagingActive || isAndroidSearchMode || !isDrawerVisible) {
+            visiblePageKeys = null
+            visibleDrawerPage = 0
+            latestPageEdges(false, false)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -648,6 +674,7 @@ fun AppDrawer(
             .background(Color.Black.copy(alpha = 0.40f))
             .onGloballyPositioned { coords ->
                 rootBoxPosition = coords.positionInRoot()
+                rootWidthPx = coords.size.width.toFloat()
             }
     ) {
         // Background sibling receives only empty-space gestures; a parent
@@ -698,6 +725,7 @@ fun AppDrawer(
                             .testTag("app_drawer_grid")
                     ) {
                         items(pageEntries, key = { it.key }) { entry ->
+                            val coordsRef = remember(entry.key) { arrayOfNulls<LayoutCoordinates>(1) }
                             DisposableEffect(entry.key, gridItemBounds) {
                                 onDispose { gridItemBounds.remove(entry.key) }
                             }
@@ -731,6 +759,7 @@ fun AppDrawer(
                                     .fillMaxWidth()
                                     .testTag("drawer_app_grid_${entry.key}")
                                     .onGloballyPositioned { coords ->
+                                        coordsRef[0] = coords
                                         gridItemBounds[entry.key] = coords.boundsInRoot()
                                     }
                                     .scale(targetScale)
@@ -741,35 +770,38 @@ fun AppDrawer(
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 val cellBounds = gridItemBounds[entry.key]
                                                 draggingEntry = entry
+                                                dragSourcePage = visibleDrawerPage
                                                 hoveredCenterKey = null
                                                 centerHoverSinceMs = 0L
                                                 dragTotalDistancePx = 0f
-                                                dragFingerRootPos = if (cellBounds != null) {
-                                                    Offset(
-                                                        cellBounds.left + startOffset.x,
-                                                        cellBounds.top + startOffset.y
-                                                    )
-                                                } else {
-                                                    rootBoxPosition + startOffset
-                                                }
+                                                dragFingerRootPos = coordsRef[0]?.takeIf { it.isAttached }
+                                                    ?.localToRoot(startOffset) ?: if (cellBounds != null) {
+                                                        cellBounds.topLeft + startOffset
+                                                    } else rootBoxPosition + startOffset
                                                 if (entry is GridDrawerEntry.AppEntry) {
                                                     onAppDragStart(entry.app, dragFingerRootPos)
                                                 }
                                                 hoveredTargetKey = null
                                                 activeDropIntent = GridDropIntent.NONE
                                             },
-                                            onMove = { dragAmount ->
-                                                dragFingerRootPos += dragAmount
-                                                dragTotalDistancePx += hypot(dragAmount.x, dragAmount.y)
-                                                updateDragHoverTarget(dragFingerRootPos, entry)
+                                            onMove = { local ->
+                                                if (draggingEntry?.key == entry.key) {
+                                                    val root = coordsRef[0]?.takeIf { it.isAttached }?.localToRoot(local)
+                                                    if (root != null && root.x.isFinite() && root.y.isFinite()) {
+                                                        val delta = root - dragFingerRootPos
+                                                        dragTotalDistancePx += hypot(delta.x, delta.y)
+                                                        dragFingerRootPos = root
+                                                        updateDragHoverTarget(root, entry)
+                                                    }
+                                                }
                                             },
                                             onRelease = {
                                                 val handledByHome = (entry as? GridDrawerEntry.AppEntry)
                                                     ?.let { onAppDragEnd(it.app) } == true
                                                 val movedDistanceDp = with(density) { dragTotalDistancePx.toDp() }
-                                                if (!handledByHome) {
+                                                if (!handledByHome && draggingEntry?.key == entry.key) {
                                                     updateDragHoverTarget(dragFingerRootPos, entry)
-                                                    if (movedDistanceDp < 14.dp) {
+                                                    if (movedDistanceDp < 14.dp && isDrawerVisible) {
                                                         // Short hold without dragging opens quick actions for the app or folder
                                                         when (entry) {
                                                             is GridDrawerEntry.AppEntry -> {
@@ -865,14 +897,59 @@ fun AppDrawer(
                                 }
                             }
                             if (pages.size <= 1) {
+                                LaunchedEffect(Unit) { innerPagingActive = false }
                                 // No nested horizontal gesture when the drawer fits on one page.
                                 renderGrid(gridEntries, true)
                             } else {
+                                DisposableEffect(Unit) {
+                                    innerPagingActive = true
+                                    onDispose {
+                                        innerPagingActive = false
+                                        drawerPageChanging = false
+                                        latestPageEdges(false, false)
+                                    }
+                                }
+                                LaunchedEffect(state.currentPage, pages, isDrawerVisible) {
+                                    visibleDrawerPage = state.currentPage
+                                    visiblePageKeys = pages.getOrNull(state.currentPage)?.map { it.key }?.toSet()
+                                    latestPageEdges(isDrawerVisible && state.currentPage > 0,
+                                        isDrawerVisible && state.currentPage < pages.lastIndex)
+                                }
+                                val edge = if (rootWidthPx > 0f && dragTotalDistancePx > with(density) { 14.dp.toPx() } &&
+                                    isDrawerVisible && draggingEntry != null)
+                                    drawerInnerEdgeDirection((dragFingerRootPos.x - rootBoxPosition.x) / rootWidthPx,
+                                        state.currentPage, pages.size) else 0
+                                LaunchedEffect(draggingEntry?.key, edge, state.currentPage, isDrawerVisible) {
+                                    val key = draggingEntry?.key
+                                    val from = state.currentPage
+                                    if (key != null && edge != 0 && isDrawerVisible) {
+                                        delay(550)
+                                        if (draggingEntry?.key == key && state.currentPage == from) {
+                                            drawerPageChanging = true
+                                            hoveredTargetKey = null
+                                            hoveredCenterKey = null
+                                            centerHoverSinceMs = 0L
+                                            activeDropIntent = GridDropIntent.NONE
+                                            try {
+                                                val target = (from + edge).coerceIn(0, pages.lastIndex)
+                                                visiblePageKeys = pages[target].map { it.key }.toSet()
+                                                state.scrollToPage(target)
+                                                visibleDrawerPage = target
+                                                latestPageEdges(target > 0, target < pages.lastIndex)
+                                            } finally {
+                                                drawerPageChanging = false
+                                            }
+                                        }
+                                    }
+                                }
                                 Column(Modifier.fillMaxSize()) {
                                     HorizontalPager(state = state,
                                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("drawer_horizontal_pages"),
                                         userScrollEnabled = draggingEntry == null,
-                                        beyondViewportPageCount = 0
+                                        // Keep the original recognizer attached until UP; lazy pages can otherwise cancel it.
+                                        beyondViewportPageCount = if (draggingEntry != null)
+                                            (abs(state.currentPage - dragSourcePage) + 1).coerceAtMost(pages.lastIndex)
+                                            else 0
                                     ) { page ->
                                         renderGrid(pages.getOrElse(page) { emptyList() }, true)
                                     }
@@ -892,6 +969,7 @@ fun AppDrawer(
                             }
                         }
                     } else {
+                        LaunchedEffect(Unit) { innerPagingActive = false }
                         renderGrid(gridEntries, false)
                     }
                 }

@@ -551,9 +551,14 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
         }
     }
 
+    var innerDrawerCanGoLeft by remember { mutableStateOf(false) }
+    var innerDrawerCanGoRight by remember { mutableStateOf(false) }
+    val onDrawerPage = pages.getOrNull(pagerState.currentPage)?.pageType == PageType.ALL_APPS
     val drawerEdgeDirection = drawerHomeEdgeDirection(
         draggingDrawerApp != null, drawerAppHasMoved, rootDragFingerDown[0],
-        settings.lockHomeLayout, dragFingerX
+        settings.lockHomeLayout, dragFingerX,
+        innerCanGoLeft = onDrawerPage && innerDrawerCanGoLeft,
+        innerCanGoRight = onDrawerPage && innerDrawerCanGoRight
     )
     LaunchedEffect(draggingDrawerApp, drawerEdgeDirection, pagerState.currentPage, pages) {
         val appKey = draggingDrawerApp?.drawerKey
@@ -1255,7 +1260,12 @@ fun LumiaLauncherApp(viewModel: LauncherViewModel) {
                         },
                         onMutateSettings = { transform -> viewModel.mutateSettings(transform) },
                         onEnterEditMode = { viewModel.enterEditMode() },
-                        onOpenDrawerSettings = { viewModel.openSettings() }
+                        onOpenDrawerSettings = { viewModel.openSettings() },
+                        isDrawerVisible = pagerState.currentPage == pageIndex,
+                        onDrawerPageEdgesChanged = { canLeft, canRight ->
+                            innerDrawerCanGoLeft = canLeft
+                            innerDrawerCanGoRight = canRight
+                        }
                     )
                 }
             }
