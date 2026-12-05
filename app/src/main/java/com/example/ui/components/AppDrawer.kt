@@ -542,23 +542,38 @@ fun AppDrawer(
         }
     }
 
-    fun removeAppFromFolder(app: AppItem, sourceFolderId: String) {
+    fun removeAppFromFolder(app: AppItem, sourceFolderId: String, returnToGrid: Boolean = false) {
         if (categorizedApps.count { it.packageName == app.packageName } != 1) {
             Toast.makeText(context, "Không thể thay đổi ứng dụng trùng hồ sơ", Toast.LENGTH_SHORT).show()
             return
         }
         val updatedSettings = onMutateSettings { latest ->
-            val updated = latest.appDrawerFolders.mapNotNull { folder ->
-                if (folder.id != sourceFolderId || app.packageName !in folder.appPackages) folder else {
-                    val remaining = folder.appPackages.filterNot { it == app.packageName }
-                    if (remaining.isEmpty()) null else folder.copy(appPackages = remaining)
-                }
-            }
-            val validFolderKeys = updated.map { "folder:" + it.id }.toSet()
-            latest.copy(appDrawerFolders = updated, appDrawerCustomOrder =
-                latest.appDrawerCustomOrder.filter { !it.startsWith("folder:") || it in validFolderKeys })
+            removeDrawerFolderMember(latest, sourceFolderId, app.packageName, app.drawerKey,
+                gridEntries.map { it.key }, returnToGrid)
         }
-        if (updatedSettings.appDrawerFolders.none { it.id == sourceFolderId }) activeFolderDialog = null
+        if (updatedSettings.appDrawerFolders.none { it.id == sourceFolderId } ||
+            (returnToGrid && updatedSettings.appDrawerFolders.none {
+                it.id == sourceFolderId && app.packageName in it.appPackages
+            })) activeFolderDialog = null
+    }
+
+    fun reorderFolderMember(folderId: String, source: AppItem, target: AppItem) {
+        if (source.packageName == target.packageName ||
+            categorizedApps.count { it.packageName == source.packageName } != 1 ||
+            categorizedApps.count { it.packageName == target.packageName } != 1) return
+        onMutateSettings { latest ->
+            latest.copy(appDrawerFolders = latest.appDrawerFolders.map { folder ->
+                if (folder.id != folderId) folder else {
+                    val order = folder.appPackages.toMutableList()
+                    val from = order.indexOf(source.packageName)
+                    val to = order.indexOf(target.packageName)
+                    if (from < 0 || to < 0) folder else {
+                        order.add(to, order.removeAt(from))
+                        folder.copy(appPackages = order)
+                    }
+                }
+            })
+        }
     }
 
     fun reorderGridEntries(fromKey: String, toKey: String) {
@@ -1118,13 +1133,28 @@ fun AppDrawer(
             var folderTitleText by remember(freshFolder.id) { mutableStateOf(freshFolder.title) }
             var showAddAppsList by remember(freshFolder.id) { mutableStateOf(false) }
             var addAppsQuery by remember(freshFolder.id) { mutableStateOf("") }
+            var memberDrag by remember(freshFolder.id) { mutableStateOf<AppItem?>(null) }
+            var memberFinger by remember(freshFolder.id) { mutableStateOf(Offset.Zero) }
+            var memberStart by remember(freshFolder.id) { mutableStateOf(Offset.Zero) }
+            var folderRect by remember(freshFolder.id) { mutableStateOf<Rect?>(null) }
+            var overlayRect by remember(freshFolder.id) { mutableStateOf<Rect?>(null) }
+            val memberRects = remember(freshFolder.id) { mutableMapOf<String, Rect>() }
 
-            Dialog(onDismissRequest = { activeFolderDialog = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            // One full-screen dialog window owns DOWN through UP. The folder is
+            // not dissolved on hover: outside release commits, Back/cancel does not.
+            Dialog(onDismissRequest = { memberDrag = null; activeFolderDialog = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false,
+                    dismissOnClickOutside = false)) {
+                Box(Modifier.fillMaxSize().testTag("drawer_folder_overlay")
+                    .onGloballyPositioned { overlayRect = it.boundsInRoot() }) {
+                Box(Modifier.fillMaxSize().clickable {
+                    if (memberDrag == null) activeFolderDialog = null
+                })
                 val maxFolderHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
                 Surface(
-                    modifier = Modifier.fillMaxWidth(0.90f).widthIn(max = 420.dp)
-                        .heightIn(max = maxFolderHeight).testTag("drawer_folder_dialog"),
+                    modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.90f).widthIn(max = 420.dp)
+                        .heightIn(max = maxFolderHeight).testTag("drawer_folder_dialog")
+                        .onGloballyPositioned { folderRect = it.boundsInRoot() },
                     shape = RoundedCornerShape(30.dp),
                     color = Color(0xF52D3035), contentColor = Color.White
                 ) {
@@ -1205,7 +1235,56 @@ fun AppDrawer(
                             .height(104.dp * ((folderApps.size + 1 + 2) / 3).coerceIn(1, 3))
                     ) {
                         items(folderApps, key = { it.drawerKey }) { memberApp ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
+                            val memberCoords = remember(memberApp.drawerKey) { arrayOfNulls<LayoutCoordinates>(1) }
+                            DisposableEffect(memberApp.drawerKey, memberRects) {
+                                onDispose { memberRects.remove(memberApp.drawerKey) }
+                            }
+                            Box(modifier = Modifier.fillMaxWidth()
+                                .testTag("drawer_folder_member_" + memberApp.drawerKey)
+                                .onGloballyPositioned {
+                                    memberCoords[0] = it
+                                    memberRects[memberApp.drawerKey] = it.boundsInRoot()
+                                }
+                                .pointerInput(memberApp.drawerKey, freshFolder.id) {
+                                    detectDrawerDragAfterLongPress(
+                                        onStart = { local ->
+                                            if (categorizedApps.count { it.packageName == memberApp.packageName } == 1) {
+                                                val root = memberCoords[0]?.takeIf { it.isAttached }?.localToRoot(local)
+                                                if (root != null) {
+                                                    memberStart = root
+                                                    memberFinger = root
+                                                    memberDrag = memberApp
+                                                }
+                                            }
+                                        },
+                                        onMove = { local ->
+                                            if (memberDrag?.drawerKey == memberApp.drawerKey) {
+                                                memberCoords[0]?.takeIf { it.isAttached }?.localToRoot(local)?.let {
+                                                    memberFinger = it
+                                                }
+                                            }
+                                        },
+                                        onRelease = {
+                                            if (memberDrag?.drawerKey == memberApp.drawerKey) {
+                                                val distance = (memberFinger - memberStart).getDistance()
+                                                val moved = distance >= with(density) { 14.dp.toPx() }
+                                                if (moved && folderMemberDropOutside(memberFinger, folderRect, overlayRect)) {
+                                                    removeAppFromFolder(memberApp, freshFolder.id, returnToGrid = true)
+                                                } else if (moved && folderRect?.contains(memberFinger) == true) {
+                                                    val target = folderApps.firstOrNull {
+                                                        it.drawerKey != memberApp.drawerKey &&
+                                                            memberRects[it.drawerKey]?.contains(memberFinger) == true
+                                                    }
+                                                    if (target != null) reorderFolderMember(freshFolder.id, memberApp, target)
+                                                } else if (!moved) {
+                                                    editingFolder = true
+                                                }
+                                            }
+                                            memberDrag = null
+                                        },
+                                        onCancel = { memberDrag = null }
+                                    )
+                                }) {
                                 AppGridCell(
                                     app = memberApp,
                                     accentColor = accent.color,
@@ -1301,6 +1380,29 @@ fun AppDrawer(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
+                }
+                }
+                memberDrag?.let { member ->
+                    val origin = overlayRect?.topLeft ?: Offset.Zero
+                    val half = with(density) { 30.dp.toPx() }
+                    Box(Modifier.offset {
+                        val point = memberFinger - origin
+                        IntOffset((point.x - half).roundToInt(), (point.y - half).roundToInt())
+                    }.size(60.dp).zIndex(2f)
+                        .background(Color(0xDD303034), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center) {
+                        val icon = if (settings.useRealAppIcons) rememberAppIcon(member) else null
+                        if (icon != null) Image(icon, contentDescription = null,
+                            modifier = Modifier.size(48.dp), contentScale = ContentScale.Fit)
+                        else Text(member.label.take(1), color = Color.White, fontSize = 24.sp)
+                    }
+                    if (folderMemberDropOutside(memberFinger, folderRect, overlayRect)) {
+                        Text("Thả để đưa ra lưới ứng dụng", color = Color.White,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .navigationBarsPadding().padding(bottom = 24.dp)
+                                .background(Color(0xED303034), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 18.dp, vertical = 10.dp))
+                    }
                 }
                 }
             }
