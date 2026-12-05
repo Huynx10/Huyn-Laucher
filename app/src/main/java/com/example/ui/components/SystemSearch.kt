@@ -6,6 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.content.pm.LauncherApps
+import android.os.Build
+import android.os.Process
+import androidx.annotation.RequiresApi
+import java.util.Locale
 import android.util.Log
 
 // Finder is optional OEM software. Its package is a capability probe, not a One UI API contract.
@@ -63,8 +68,76 @@ internal fun samsungSearchIntent(packageName: String, action: String, query: Str
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+/** A blank Finder request may be opened as a normal app in the current profile. */
+private fun launchFinderApp(context: Context): Boolean {
+    val pm = context.packageManager
+    val launchIntent = try {
+        pm.getLaunchIntentForPackage(SAMSUNG_FINDER_PACKAGE)
+    } catch (_: SecurityException) {
+        null
+    }
+    if (launchIntent != null &&
+        startExportedFinderActivity(context, launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return true
+
+    // LauncherApps may synthesize an app-details entry for non-launchable packages.
+    // Intersect its list with actual MAIN/LAUNCHER activities; never start a synthetic entry.
+    return try {
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(SAMSUNG_FINDER_PACKAGE)
+        val publicComponents = pm.queryIntentActivities(main, 0).mapNotNull { resolved ->
+            val info = resolved.activityInfo ?: return@mapNotNull null
+            if (info.packageName != SAMSUNG_FINDER_PACKAGE || !info.exported || !info.enabled ||
+                (!info.permission.isNullOrBlank() &&
+                    pm.checkPermission(info.permission, context.packageName) != PackageManager.PERMISSION_GRANTED)
+            ) null else ComponentName(info.packageName, info.name)
+        }.toSet()
+        val launcher = context.getSystemService(LauncherApps::class.java) ?: return false
+        val user = Process.myUserHandle()
+        val candidates = launcher.getActivityList(SAMSUNG_FINDER_PACKAGE, user)
+            .map { it.componentName }.distinct().filter { it in publicComponents }
+        val component = candidates.singleOrNull() ?: return false
+        launcher.startMainActivity(component, user, null, null)
+        Log.d("HuynFinder", "Public launcher entry accepted")
+        true
+    } catch (_: RuntimeException) {
+        Log.d("HuynFinder", "No accessible Finder launcher entry")
+        false
+    }
+}
+
+internal fun isFinderSearchShortcutLabel(label: CharSequence?): Boolean =
+    label?.toString()?.trim()?.lowercase(Locale.ROOT) in
+        setOf("finder", "s finder", "home finder", "search", "tìm kiếm")
+
+@RequiresApi(25)
+private fun launchFinderShortcut(context: Context): Boolean = try {
+    val launcher = context.getSystemService(LauncherApps::class.java)
+    if (launcher == null || !launcher.hasShortcutHostPermission()) false else {
+        val query = LauncherApps.ShortcutQuery()
+            .setPackage(SAMSUNG_FINDER_PACKAGE)
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        val matches = launcher.getShortcuts(query, Process.myUserHandle()).orEmpty()
+            .filter { it.isEnabled && it.`package` == SAMSUNG_FINDER_PACKAGE &&
+                (isFinderSearchShortcutLabel(it.shortLabel) || isFinderSearchShortcutLabel(it.longLabel)) }
+        // Avoid guessing between distinct published shortcuts.
+        val shortcut = matches.singleOrNull()
+        if (shortcut == null) false else {
+            launcher.startShortcut(shortcut, null, null)
+            Log.d("HuynFinder", "Published Finder shortcut accepted")
+            true
+        }
+    }
+} catch (_: RuntimeException) {
+    Log.d("HuynFinder", "No accessible Finder shortcut")
+    false
+}
+
 /** A true result means Android accepted the launch, not that Samsung rendered a search screen. */
 internal fun launchSamsungFinder(context: Context, query: String = ""): Boolean {
+    // Honor the app-first approach only for a blank query; never silently discard typed text.
+    if (query.isBlank() && launchFinderApp(context)) return true
     if (startExportedFinderActivity(context, finderSearchIntent(query))) return true
 
     // ACTION_SEARCH is a public Android search contract; try only exported, permitted handlers.
@@ -75,12 +148,6 @@ internal fun launchSamsungFinder(context: Context, query: String = ""): Boolean 
     )
     if (alternatives.any { startExportedFinderActivity(context, it) }) return true
 
-    // Never start One UI Home itself or discard a typed query through a generic launcher entry.
-    if (query.isNotBlank()) return false
-    val launchIntent = try {
-        context.packageManager.getLaunchIntentForPackage(SAMSUNG_FINDER_PACKAGE)
-    } catch (_: SecurityException) {
-        null
-    } ?: return false
-    return startExportedFinderActivity(context, launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    // Only published Finder shortcuts, never One UI Home's generic launcher entry.
+    return query.isBlank() && Build.VERSION.SDK_INT >= 25 && launchFinderShortcut(context)
 }

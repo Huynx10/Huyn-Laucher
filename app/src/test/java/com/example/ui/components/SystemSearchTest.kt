@@ -22,6 +22,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SystemSearchTest {
     @Test
+    fun shortcutSelectionDoesNotGuessUnrelatedActions() {
+        assertTrue(isFinderSearchShortcutLabel("Finder"))
+        assertTrue(isFinderSearchShortcutLabel(" Tìm kiếm "))
+        assertTrue(isFinderSearchShortcutLabel("Home Finder"))
+        assertFalse(isFinderSearchShortcutLabel("Settings"))
+        assertFalse(isFinderSearchShortcutLabel("Search settings"))
+        assertFalse(isFinderSearchShortcutLabel(null))
+    }
+
+    @Test
     fun noExportedFinderEntryFallsBackWithoutOpeningAnotherSearchProvider() {
         val context = RuntimeEnvironment.getApplication()
 
