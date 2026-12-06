@@ -17,6 +17,56 @@ import android.util.Log
 internal const val SAMSUNG_FINDER_PACKAGE = "com.samsung.android.app.galaxyfinder"
 // Some One UI versions expose search from the Home package instead of a standalone Finder entry.
 internal const val SAMSUNG_HOME_PACKAGE = "com.sec.android.app.launcher"
+// Optional compatibility probe, not a documented One UI integration API.
+internal const val SAMSUNG_HOME_SEARCH_ACTIVITY = "com.sec.android.app.launcher.search.SearchActivity"
+
+internal fun oneUiHomeSearchIntent(): Intent =
+    Intent(Intent.ACTION_MAIN).apply {
+        component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+/**
+ * Some One UI builds export their Home Finder activity without a search intent
+ * filter. Only attempt this known component for a user-initiated blank search;
+ * never bypass Android's export/permission checks or depend on private APIs.
+ */
+internal fun launchOneUiHomeSearch(context: Context): Boolean {
+    val intent = oneUiHomeSearchIntent()
+    val component = intent.component ?: return false
+    val pm = context.packageManager
+    val info = try {
+        pm.getActivityInfo(component, 0)
+    } catch (_: PackageManager.NameNotFoundException) {
+        Log.d("HuynFinder", "One UI Home search component unavailable")
+        return false
+    } catch (_: SecurityException) {
+        Log.d("HuynFinder", "One UI Home search component not accessible")
+        return false
+    }
+    if (info.packageName != component.packageName || info.name != component.className ||
+        !info.exported || !info.enabled || info.applicationInfo?.enabled == false) {
+        Log.d("HuynFinder", "One UI Home search component not exported or enabled")
+        return false
+    }
+    val permission = info.permission
+    if (!permission.isNullOrBlank() &&
+        pm.checkPermission(permission, context.packageName) != PackageManager.PERMISSION_GRANTED) {
+        Log.d("HuynFinder", "One UI Home search component requires unavailable permission")
+        return false
+    }
+    return try {
+        context.startActivity(intent)
+        Log.d("HuynFinder", "One UI Home search launch accepted")
+        true
+    } catch (_: ActivityNotFoundException) {
+        Log.d("HuynFinder", "One UI Home search component disappeared")
+        false
+    } catch (_: SecurityException) {
+        Log.d("HuynFinder", "One UI Home search launch denied")
+        false
+    }
+}
 
 internal fun finderSearchIntent(query: String): Intent =
     Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH).apply {
@@ -136,7 +186,9 @@ private fun launchFinderShortcut(context: Context): Boolean = try {
 
 /** A true result means Android accepted the launch, not that Samsung rendered a search screen. */
 internal fun launchSamsungFinder(context: Context, query: String = ""): Boolean {
-    // Honor the app-first approach only for a blank query; never silently discard typed text.
+    // A blank search may use the verified exported Home component. Its query
+    // contract is undocumented, so never send or silently discard typed text.
+    if (query.isBlank() && launchOneUiHomeSearch(context)) return true
     if (query.isBlank() && launchFinderApp(context)) return true
     if (startExportedFinderActivity(context, finderSearchIntent(query))) return true
 

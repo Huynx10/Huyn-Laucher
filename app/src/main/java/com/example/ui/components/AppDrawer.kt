@@ -347,15 +347,19 @@ fun AppDrawer(
         isAndroidSearchMode = true
     }
 
-    fun openNativeFinder() {
+    fun openNativeFinder(notifyOnFailure: Boolean = true) {
         keyboardController?.hide()
-        if (!launchSamsungFinder(context, searchQuery)) {
-            Toast.makeText(context, "Không mở được Finder Samsung từ launcher này.", Toast.LENGTH_SHORT).show()
-            if (isAndroidSearchMode) {
-                // The search field might be entering composition from the overflow menu.
-                runCatching { searchFocusRequester.requestFocus() }
-                keyboardController?.show()
-            }
+        if (launchSamsungFinder(context, if (isAndroidSearchMode) searchQuery else "")) return
+
+        // Local search is always available even when Samsung rejects the launch.
+        if (notifyOnFailure) {
+            Toast.makeText(context, "Không mở được Finder Samsung. Dùng tìm kiếm nội bộ.", Toast.LENGTH_SHORT).show()
+        }
+        if (!isAndroidSearchMode) {
+            openLocalSearch()
+        } else {
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
         }
     }
 
@@ -1009,8 +1013,9 @@ fun AppDrawer(
                     sortOrder = settings.allAppsSortOrder,
                     onSortOrder = { order -> onMutateSettings { latest -> latest.copy(allAppsSortOrder = order) } },
                     onSettings = onOpenDrawerSettings,
-                    onOpenSearch = { openLocalSearch() },
-                    onOpenNativeFinder = { openLocalSearch(); openNativeFinder() }
+                    onOpenSearch = { openNativeFinder(notifyOnFailure = false) },
+                    onOpenLocalSearch = { openLocalSearch() },
+                    onOpenNativeFinder = { openNativeFinder() }
                 )
             }
 
@@ -1495,6 +1500,7 @@ private fun OneUiDrawerBottomBar(
     onSortOrder: (AllAppsSortOrder) -> Unit,
     onSettings: () -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenLocalSearch: () -> Unit,
     onOpenNativeFinder: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -1546,6 +1552,10 @@ private fun OneUiDrawerBottomBar(
                     menuOpen = false
                     onSettings()
                 })
+                DropdownMenuItem(text = { Text("Tìm ứng dụng nội bộ") }, onClick = {
+                    menuOpen = false
+                    onOpenLocalSearch()
+                })
                 DropdownMenuItem(text = { Text("Finder Samsung") }, onClick = {
                     menuOpen = false
                     onOpenNativeFinder()
@@ -1556,7 +1566,7 @@ private fun OneUiDrawerBottomBar(
 }
 
 /**
- * Local search is the default; Samsung Finder is an optional explicit action.
+ * Local search remains available independently of Samsung Finder.
  */
 @Composable
 private fun AndroidDefaultSearchBar(

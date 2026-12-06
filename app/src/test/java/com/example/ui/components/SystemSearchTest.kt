@@ -22,6 +22,79 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SystemSearchTest {
     @Test
+    fun blankSearchOpensKnownExportedHomeActivityWithoutIntentFilter() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+        }
+
+        assertTrue(launchSamsungFinder(context))
+        val started = shadowOf(context).nextStartedActivity
+        assertEquals(component, started.component)
+        assertEquals(Intent.ACTION_MAIN, started.action)
+        assertFalse(started.hasExtra(SearchManager.QUERY))
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun typedSearchDoesNotUseUndocumentedHomeActivity() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+        }
+        assertFalse(launchSamsungFinder(context, "Camera"))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun knownHomeActivityMustBeExportedAndPermissionGranted() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        val info = pm.addActivityIfNotPresent(component)
+        info.enabled = true
+        info.exported = false
+        assertFalse(launchOneUiHomeSearch(context))
+        info.exported = true
+        info.permission = "com.example.ungranted.HOME_SEARCH"
+        assertFalse(launchOneUiHomeSearch(context))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun knownHomeActivityDeniedAtLaunchFailsSafely() {
+        val application = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(application.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+        }
+        var starts = 0
+        val denied = object : ContextWrapper(application) {
+            override fun startActivity(intent: Intent) {
+                starts++
+                throw SecurityException("Denied")
+            }
+        }
+        assertFalse(launchOneUiHomeSearch(denied))
+        assertEquals(1, starts)
+    }
+
+    @Test
     fun shortcutSelectionDoesNotGuessUnrelatedActions() {
         assertTrue(isFinderSearchShortcutLabel("Finder"))
         assertTrue(isFinderSearchShortcutLabel(" Tìm kiếm "))
