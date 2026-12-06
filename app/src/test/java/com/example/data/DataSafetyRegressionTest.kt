@@ -793,7 +793,7 @@ class DataSafetyRegressionTest {
             old.version = 2
         }
         val migrated = Room.databaseBuilder(context, LumiaDatabase::class.java, name)
-            .addMigrations(LumiaDatabase.MIGRATION_2_4, LumiaDatabase.MIGRATION_4_5, LumiaDatabase.MIGRATION_5_6)
+            .addMigrations(LumiaDatabase.MIGRATION_2_4, LumiaDatabase.MIGRATION_4_5, LumiaDatabase.MIGRATION_5_6, LumiaDatabase.MIGRATION_6_7)
             .allowMainThreadQueries().build()
         try {
             val tile = migrated.tileDao().getAllTiles().single()
@@ -854,6 +854,70 @@ class DataSafetyRegressionTest {
         val restored = db.tileDao().getAllTiles().associateBy { it.id }
         assertEquals(3, restored.getValue(first.id).customSpanX)
         assertEquals(2, restored.getValue(first.id).customSpanY)
+        assertEquals(widget, restored.getValue(widget.id))
+    }
+
+    @Test fun tileAppearanceOverridesPersistAndSurviveBackupRestore() = runBlocking {
+        repo.ensureDefaultTiles()
+        db.tileDao().clearAll()
+        val tile = TileEntity("appearance", "Photo", tileType = TileType.WIDGET,
+            widgetProvider = "example/.Gallery", appWidgetId = 321, gridX = 0, gridY = 0)
+        val other = TileEntity("other", "App", gridX = 2, gridY = 2)
+        db.tileDao().insertAll(listOf(tile, other))
+        repo.saveSettings(repo.loadSettings().copy(defaultTileIconPosition = TileIconPosition.TOP_END))
+        repo.updateTileAppearanceOverrides(tile.id, TileIconPosition.BOTTOM_CENTER, false, true)
+        val saved = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertEquals(tile.copy(iconPositionOverride = "BOTTOM_CENTER",
+            showTileBackgroundOverride = false, showTileBorderOverride = true), saved)
+        assertEquals(TileIconPosition.TOP_END, other.resolvedIconPosition(repo.loadSettings()))
+        assertEquals(TileIconPosition.BOTTOM_CENTER, saved.resolvedIconPosition(repo.loadSettings()))
+        val backup = repo.exportBackupJson()
+        repo.saveSettings(repo.loadSettings().copy(defaultTileIconPosition = TileIconPosition.CENTER))
+        assertTrue(repo.restoreFromJson(backup))
+        assertEquals(TileIconPosition.TOP_END, repo.loadSettings().defaultTileIconPosition)
+        val restored = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertEquals("BOTTOM_CENTER", restored.iconPositionOverride)
+        assertEquals(false, restored.showTileBackgroundOverride)
+        assertEquals(true, restored.showTileBorderOverride)
+        assertEquals(-1, restored.appWidgetId) // Explicit provider rebind on backup restore.
+        repo.updateTileAppearanceOverrides(tile.id, null, null, null)
+        val inherited = db.tileDao().getAllTiles().single { it.id == tile.id }
+        assertNull(inherited.iconPositionOverride)
+        assertNull(inherited.showTileBackgroundOverride)
+        assertNull(inherited.showTileBorderOverride)
+        assertEquals(TileIconPosition.TOP_END, inherited.resolvedIconPosition(repo.loadSettings()))
+    }
+
+    @Test fun tileAppearanceSurvivesFolderSnapshotAndUngroup() = runBlocking {
+        val original = TileEntity("customized", "App", packageName = "example.app",
+            gridX = 0, gridY = 0, iconPositionOverride = "BOTTOM_END",
+            showTileBackgroundOverride = false, showTileBorderOverride = false)
+        val other = TileEntity("other", "Other", packageName = "example.other",
+            gridX = 2, gridY = 0)
+        db.tileDao().insertAll(listOf(original, other))
+        val folder = requireNotNull(repo.groupHomeTilesManually(original.id, other.id))
+        repo.ungroupSmartFolderToTiles(folder.id)
+        assertEquals(original, db.tileDao().getAllTiles().single { it.id == original.id })
+    }
+
+    @Test fun eightColumnTileWidthSurvivesFolderSnapshotAndUngroup() = runBlocking {
+        val original = TileEntity("wide_eight", "Wide app", packageName = "example.wide",
+            size = TileSize.WIDE, customSpanX = 8, customSpanY = 2, gridX = 0, gridY = 0)
+        val second = TileEntity("second", "Second", packageName = "example.second",
+            gridX = 0, gridY = 3)
+        val widget = TileEntity("widget", "Widget", tileType = TileType.WIDGET,
+            appWidgetId = 1930, widgetProvider = "example/.Provider", gridX = 0, gridY = 8)
+        db.tileDao().insertAll(listOf(original, second, widget))
+        val folder = requireNotNull(repo.groupHomeTilesManually(original.id, second.id))
+        val snapshot = SmartFolderConfig.fromTile(folder).items
+            .single { it.sourceTile?.id == original.id }.sourceTile!!
+        // Current window may be narrower, but the stored tablet span must survive.
+        assertEquals(8, snapshot.customSpanX)
+        repo.ungroupSmartFolderToTiles(folder.id)
+        val restored = db.tileDao().getAllTiles().associateBy { it.id }
+        assertEquals(setOf(original.id, second.id, widget.id), restored.keys)
+        assertEquals(8, restored.getValue(original.id).customSpanX)
+        assertEquals(2, restored.getValue(original.id).customSpanY)
         assertEquals(widget, restored.getValue(widget.id))
     }
 
@@ -1235,7 +1299,7 @@ class DataSafetyRegressionTest {
             .commit())
 
         val recovered = repo.loadSettings()
-        assertEquals(AllAppsViewMode.METRO_LIST, recovered.allAppsViewMode)
+        assertEquals(AllAppsViewMode.ONE_UI_GRID, recovered.allAppsViewMode)
         assertEquals(4, recovered.allAppsGridColumns)
         assertTrue(recovered.allAppsShowSearchBar)
         assertEquals(1, prefs.getInt("all_apps_view_mode", -1))
@@ -1259,5 +1323,165 @@ class DataSafetyRegressionTest {
         assertTrue(db.tileDao().getAllTiles().isEmpty())
         assertEquals("legacy", prefs.getString("home_initialized", null))
         assertTrue(prefs.getBoolean("pending_restore_json", false))
+    }
+
+    @Test fun widgetEditUiSettingsPersistAndExportWithSafeLegacyDefaults() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("lumia_launcher_prefs", Context.MODE_PRIVATE)
+        val initial = repo.loadSettings()
+        assertFalse(initial.showEditGridGuides)
+        assertEquals(WidgetEditToolbarMode.ANCHORED, initial.widgetEditToolbarMode)
+
+        repo.saveSettings(initial.copy(
+            showEditGridGuides = true,
+            widgetEditToolbarMode = WidgetEditToolbarMode.FLOATING
+        ))
+        val saved = repo.loadSettings()
+        assertTrue(saved.showEditGridGuides)
+        assertEquals(WidgetEditToolbarMode.FLOATING, saved.widgetEditToolbarMode)
+        val exported = JSONObject(repo.exportBackupJson()).getJSONObject("settings")
+        assertTrue(exported.getBoolean("showEditGridGuides"))
+        assertEquals("FLOATING", exported.getString("widgetEditToolbarMode"))
+
+        // Invalid legacy types and unknown enum never break Home or delete widget rows.
+        assertTrue(prefs.edit()
+            .putInt("show_edit_grid_guides", 1)
+            .putString("widget_edit_toolbar_mode", "UNKNOWN").commit())
+        val recovered = repo.loadSettings()
+        assertFalse(recovered.showEditGridGuides)
+        assertEquals(WidgetEditToolbarMode.ANCHORED, recovered.widgetEditToolbarMode)
+    }
+
+    @Test fun fixedProviderCannotMoveThroughResizeEndpoint() = runBlocking {
+        val fixed = TileEntity(
+            id = "fixed_widget", title = "Fixed", tileType = TileType.WIDGET,
+            appWidgetId = 1937, widgetProvider = "example/.Fixed",
+            widgetResizeMode = 0, pageId = "page_home_1",
+            gridX = 1, gridY = 1, customSpanX = 2, customSpanY = 2
+        )
+        db.tileDao().insertOrUpdate(fixed)
+        assertFalse(repo.resizeTileToRect(fixed.id, 0, 1, 2, 2, 4))
+        assertEquals(listOf(fixed), db.tileDao().getAllTiles())
+    }
+
+
+    @Test fun widgetEditPreferencesRoundTripThroughBackupAndOldBackups() = runBlocking {
+        repo.ensureDefaultTiles()
+        repo.saveSettings(repo.loadSettings().copy(
+            showEditGridGuides = true,
+            widgetEditToolbarMode = WidgetEditToolbarMode.FLOATING
+        ))
+        val exported = repo.exportBackupJson()
+        repo.saveSettings(repo.loadSettings().copy(
+            showEditGridGuides = false,
+            widgetEditToolbarMode = WidgetEditToolbarMode.ANCHORED
+        ))
+        assertTrue(repo.restoreFromJson(exported))
+        assertTrue(repo.loadSettings().showEditGridGuides)
+        assertEquals(WidgetEditToolbarMode.FLOATING, repo.loadSettings().widgetEditToolbarMode)
+
+        // Older archives omit the new fields; fallback must use safe existing values.
+        val legacy = JSONObject(exported)
+        legacy.getJSONObject("settings").remove("showEditGridGuides")
+        legacy.getJSONObject("settings").remove("widgetEditToolbarMode")
+        repo.saveSettings(repo.loadSettings().copy(
+            showEditGridGuides = false,
+            widgetEditToolbarMode = WidgetEditToolbarMode.ANCHORED
+        ))
+        assertTrue(repo.restoreFromJson(legacy.toString()))
+        assertFalse(repo.loadSettings().showEditGridGuides)
+        assertEquals(WidgetEditToolbarMode.ANCHORED, repo.loadSettings().widgetEditToolbarMode)
+    }
+
+    @Test fun eightColumnTileAndBothWidgetMinimumSpansSurviveBackupRestore() = runBlocking {
+        repo.ensureDefaultTiles()
+        db.tileDao().clearAll()
+        val eightColumnApp = TileEntity(
+            id = "f3_full_width", title = "Full width", pageId = "page_home_1",
+            gridX = 0, gridY = 0, customSpanX = 8, customSpanY = 2
+        )
+        val wideProvider = TileEntity(
+            id = "f3_wide_provider", title = "Wide widget",
+            tileType = TileType.WIDGET, appWidgetId = 1928,
+            widgetProvider = "example/.WideWidget", widgetMinSpanX = 5, widgetMinSpanY = 8,
+            widgetResizeMode = 3, pageId = "page_home_1",
+            gridX = 0, gridY = 3, customSpanX = 6, customSpanY = 8
+        )
+        db.tileDao().insertAll(listOf(eightColumnApp, wideProvider))
+
+        val backup = repo.exportBackupJson()
+        assertTrue(repo.restoreFromJson(backup))
+        val restored = db.tileDao().getAllTiles().associateBy { it.id }
+        // A narrow-window restore may reflow positions but must not lose the
+        // stored eight-column dimensions when the user returns to a tablet.
+        assertEquals(8, restored.getValue(eightColumnApp.id).customSpanX)
+        assertEquals(6, restored.getValue(wideProvider.id).customSpanX)
+        assertEquals(5, restored.getValue(wideProvider.id).widgetMinSpanX)
+        assertEquals(8, restored.getValue(wideProvider.id).widgetMinSpanY)
+        assertEquals(8, restored.getValue(wideProvider.id).customSpanY)
+        // Android widget IDs are device-specific and intentionally require rebind.
+        assertEquals(-1, restored.getValue(wideProvider.id).appWidgetId)
+    }
+
+    // F3 test-first contract: one target row changes; widget identity and neighbors survive.
+    @Test fun lockedHomeRejectsLateCornerResizeWithoutChangingAnyTile() = runBlocking {
+        val target = TileEntity("late_resize", "Widget", tileType = TileType.WIDGET,
+            appWidgetId = 1939, widgetProvider = "example/.Clock",
+            gridX = 1, gridY = 1, customSpanX = 2, customSpanY = 2)
+        val neighbor = TileEntity("neighbor", "App", gridX = 3, gridY = 1)
+        db.tileDao().insertAll(listOf(target, neighbor))
+        repo.saveSettings(repo.loadSettings().copy(lockHomeLayout = true))
+        assertTrue(repo.loadSettings().lockHomeLayout)
+        assertFalse(repo.resizeTileToRect(target.id, 0, 1, 3, 2, 4))
+        assertEquals(setOf(target, neighbor), db.tileDao().getAllTiles().toSet())
+
+        repo.saveSettings(repo.loadSettings().copy(lockHomeLayout = false))
+        assertTrue(repo.resizeTileToRect(target.id, 0, 1, 3, 2, 4))
+        val after = db.tileDao().getAllTiles().associateBy { it.id }
+        assertEquals(target.copy(gridX = 0, customSpanX = 3), after[target.id])
+        assertEquals(neighbor, after[neighbor.id])
+    }
+
+    @Test fun cornerResizePersistsOriginAndSpanWithoutDisplacingWidgetNeighbors() = runBlocking {
+        val target = TileEntity("f3_target", "Clock", tileType = TileType.WIDGET,
+            appWidgetId = 831, widgetProvider = "example/.Clock",
+            pageId = "page_home_1", gridX = 1, gridY = 2,
+            customSpanX = 2, customSpanY = 2)
+        val neighbor = TileEntity("f3_neighbor", "Neighbor", tileType = TileType.WIDGET,
+            appWidgetId = 832, widgetProvider = "example/.Other",
+            pageId = "page_home_1", gridX = 3, gridY = 2)
+        db.tileDao().insertAll(listOf(target, neighbor))
+
+        // TOP_START drag moves the origin while keeping right/bottom at (3,4).
+        assertTrue(repo.resizeTileToRect("f3_target", 0, 1, 3, 3))
+        val after = db.tileDao().getAllTiles().associateBy { it.id }
+        assertEquals(target.copy(gridX = 0, gridY = 1,
+            customSpanX = 3, customSpanY = 3), after["f3_target"])
+        assertEquals(neighbor, after["f3_neighbor"])
+        assertEquals(2, after.size)
+
+        // Expanding into the neighbor must fail closed, without moving either row.
+        val snapshot = db.tileDao().getAllTiles()
+        assertFalse(repo.resizeTileToRect("f3_target", 0, 1, 4, 3))
+        assertEquals(snapshot, db.tileDao().getAllTiles())
+    }
+
+
+    @Test fun oversizedWidgetProviderRejectsLegacyPresetResizeWithoutDataLoss() = runBlocking {
+        val tall = TileEntity(
+            id = "f3_tall_provider", title = "Tall widget", tileType = TileType.WIDGET,
+            appWidgetId = 1938, widgetProvider = "example/.Tall",
+            widgetMinSpanX = 5, widgetMinSpanY = 8, widgetResizeMode = 3,
+            size = TileSize.LARGE, pageId = "page_home_1",
+            gridX = 0, gridY = 1, customSpanX = 6, customSpanY = 8
+        )
+        db.tileDao().insertOrUpdate(tall)
+        // Legacy presets top out at 4x4; none may shrink this provider.
+        assertEquals(listOf(TileSize.LARGE), tall.allowedSizesForTile())
+        repo.stepTileSize(tall.id, true)
+        repo.stepTileSize(tall.id, false)
+        repo.setTileSize(tall.id, TileSize.SMALL)
+        repo.setTileSize(tall.id, TileSize.LARGE)
+        assertEquals(tall, db.tileDao().getAllTiles().single())
     }
 }

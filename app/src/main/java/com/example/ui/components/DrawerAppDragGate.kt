@@ -7,11 +7,14 @@ internal fun drawerHomeEdgeDirection(
     hasDragIntent: Boolean,
     fingerDown: Boolean,
     locked: Boolean,
-    fingerFractionX: Float
+    fingerFractionX: Float,
+    innerCanGoLeft: Boolean = false,
+    innerCanGoRight: Boolean = false
 ): Int = when {
     !active || !hasDragIntent || !fingerDown || locked -> 0
-    fingerFractionX <= 0.10f -> -1
-    fingerFractionX >= 0.90f -> 1
+    !fingerFractionX.isFinite() -> 0
+    fingerFractionX <= 0.10f && !innerCanGoLeft -> -1
+    fingerFractionX >= 0.90f && !innerCanGoRight -> 1
     else -> 0
 }
 
@@ -68,4 +71,12 @@ internal class DrawerAppDragGate {
 
     fun suppressSourceEnd(key: String, fingerStillDown: Boolean): Boolean =
         consumedKey == key || (activeKey == key && fingerStillDown)
+}
+
+/** Inner drawer pages have priority; at their boundary the outer Home pager may take over. */
+internal fun drawerInnerEdgeDirection(fingerFractionX: Float, current: Int, count: Int): Int = when {
+    !fingerFractionX.isFinite() || current !in 0 until count -> 0
+    fingerFractionX <= 0.10f && current > 0 -> -1
+    fingerFractionX >= 0.90f && current < count - 1 -> 1
+    else -> 0
 }

@@ -1,36 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Top-Left Tile -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M27,27 h22 v22 h-22 z" />
-    <!-- Top-Right Tile -->
-    <path
-        android:fillColor="#E0FFFFFF"
-        android:pathData="M53,27 h28 v22 h-28 z" />
-    <!-- Bottom-Left Tile -->
-    <path
-        android:fillColor="#E0FFFFFF"
-        android:pathData="M27,53 h22 v28 h-22 z" />
-    <!-- Bottom-Right Tile -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M53,53 h28 v28 h-28 z" />
-    <!-- Subtle accent lines inside tiles reminiscent of Windows Phone 10 Live tiles -->
-    <path
-        android:fillColor="#0078D7"
-        android:pathData="M31,33 h14 v2 h-14 z M31,38 h10 v2 h-10 z" />
-    <path
-        android:fillColor="#0078D7"
-        android:pathData="M57,33 h10 v2 h-10 z M57,38 h18 v2 h-18 z" />
-    <path
-        android:fillColor="#0078D7"
-        android:pathData="M31,59 h8 v8 h-8 z M41,59 h4 v4 h-4 z" />
-    <path
-        android:fillColor="#0078D7"
-        android:pathData="M57,63 h18 v2 h-18 z M57,69 h12 v2 h-12 z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Huyn H: five rounded Metro-inspired tiles, centered in the adaptive safe area. -->
+    <path android:fillColor="#F7FAFF" android:pathData="M31,29 H42 Q45,29 45,32 V42 Q45,45 42,45 H31 Q28,45 28,42 V32 Q28,29 31,29 Z" />
+    <path android:fillColor="#B5E9FF" android:pathData="M66,29 H77 Q80,29 80,32 V42 Q80,45 77,45 H66 Q63,45 63,42 V32 Q63,29 66,29 Z" />
+    <path android:fillColor="#F7FAFF" android:pathData="M31,48 H77 Q80,48 80,51 V57 Q80,60 77,60 H31 Q28,60 28,57 V51 Q28,48 31,48 Z" />
+    <path android:fillColor="#F7FAFF" android:pathData="M31,63 H42 Q45,63 45,66 V76 Q45,79 42,79 H31 Q28,79 28,76 V66 Q28,63 31,63 Z" />
+    <path android:fillColor="#B5E9FF" android:pathData="M66,63 H77 Q80,63 80,66 V76 Q80,79 77,79 H66 Q63,79 63,76 V66 Q63,63 66,63 Z" />
 </vector>

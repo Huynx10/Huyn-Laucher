@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.data.model.LauncherSettings
+import com.example.data.model.TileIconPosition
 import com.example.data.model.Wp10TileStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.updateAndGet
@@ -8,6 +9,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TileAppearanceStateTest {
+    @Test
+    fun iconPositionEditMergesWithoutOverwritingNewerSettings() {
+        val baseline = LauncherSettings()
+        val latest = baseline.copy(showMoreTiles = true, tileOpacity = 0.2f)
+        val result = latest.mergeAdvancedEdits(baseline,
+            baseline.copy(defaultTileIconPosition = TileIconPosition.BOTTOM_END))
+        assertEquals(TileIconPosition.BOTTOM_END, result.defaultTileIconPosition)
+        assertEquals(true, result.showMoreTiles)
+        assertEquals(0.2f, result.tileOpacity)
+    }
+
     @Test
     fun unrelatedSettingChangeThenTransparentKeepsLatestLayoutAndWidgetPreferences() {
         val state = MutableStateFlow(LauncherSettings())

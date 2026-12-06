@@ -22,6 +22,89 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class SystemSearchTest {
     @Test
+    fun blankSearchOpensKnownExportedHomeActivityWithoutIntentFilter() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+        }
+
+        assertTrue(launchSamsungFinder(context))
+        val started = shadowOf(context).nextStartedActivity
+        assertEquals(component, started.component)
+        assertEquals(Intent.ACTION_MAIN, started.action)
+        assertFalse(started.hasExtra(SearchManager.QUERY))
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun typedSearchDoesNotUseUndocumentedHomeActivity() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+        }
+        assertFalse(launchSamsungFinder(context, "Camera"))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun knownHomeActivityMustBeExportedAndPermissionGranted() {
+        val context = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(context.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        val info = pm.addActivityIfNotPresent(component)
+        info.enabled = true
+        info.exported = false
+        assertFalse(launchOneUiHomeSearch(context))
+        info.exported = true
+        info.permission = "com.example.ungranted.HOME_SEARCH"
+        assertFalse(launchOneUiHomeSearch(context))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun knownHomeActivityDeniedAtLaunchFailsSafely() {
+        val application = RuntimeEnvironment.getApplication()
+        val pm = shadowOf(application.packageManager)
+        val component = ComponentName(SAMSUNG_HOME_PACKAGE, SAMSUNG_HOME_SEARCH_ACTIVITY)
+        pm.addPackage(SAMSUNG_HOME_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+            applicationInfo.enabled = true
+        }
+        var starts = 0
+        val denied = object : ContextWrapper(application) {
+            override fun startActivity(intent: Intent) {
+                starts++
+                throw SecurityException("Denied")
+            }
+        }
+        assertFalse(launchOneUiHomeSearch(denied))
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun shortcutSelectionDoesNotGuessUnrelatedActions() {
+        assertTrue(isFinderSearchShortcutLabel("Finder"))
+        assertTrue(isFinderSearchShortcutLabel(" Tìm kiếm "))
+        assertTrue(isFinderSearchShortcutLabel("Home Finder"))
+        assertFalse(isFinderSearchShortcutLabel("Settings"))
+        assertFalse(isFinderSearchShortcutLabel("Search settings"))
+        assertFalse(isFinderSearchShortcutLabel(null))
+    }
+
+    @Test
     fun noExportedFinderEntryFallsBackWithoutOpeningAnotherSearchProvider() {
         val context = RuntimeEnvironment.getApplication()
 
@@ -96,6 +179,54 @@ class SystemSearchTest {
     }
 
     @Test
+    fun launcherEntryWithoutDefaultCategoryCanOpenFinder() {
+        val application = RuntimeEnvironment.getApplication()
+        val component = ComponentName(SAMSUNG_FINDER_PACKAGE, "$SAMSUNG_FINDER_PACKAGE.LauncherOnly")
+        val pm = shadowOf(application.packageManager)
+        pm.addPackage(SAMSUNG_FINDER_PACKAGE)
+        pm.addActivityIfNotPresent(component).apply {
+            exported = true
+            enabled = true
+        }
+        pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        })
+        assertTrue(launchSamsungFinder(application))
+        assertEquals(component, shadowOf(application).nextStartedActivity.component)
+    }
+
+    @Test
+    fun publicOneUiSearchHandlerCanOpenWhenStandaloneFinderIsAbsent() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = samsungSearchIntent(SAMSUNG_HOME_PACKAGE, Intent.ACTION_SEARCH, "Camera")
+        val info = finderResolveInfo(exported = true).apply {
+            activityInfo.packageName = SAMSUNG_HOME_PACKAGE
+            activityInfo.name = "$SAMSUNG_HOME_PACKAGE.PublicSearchFixture"
+        }
+        shadowOf(context.packageManager).setResolveInfosForIntent(intent, listOf(info))
+        assertTrue(launchSamsungFinder(context, "Camera"))
+        val started = shadowOf(context).nextStartedActivity
+        assertEquals(Intent.ACTION_SEARCH, started.action)
+        assertEquals(SAMSUNG_HOME_PACKAGE, started.component?.packageName)
+        assertEquals("Camera", started.getStringExtra(SearchManager.QUERY))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
+    fun protectedOneUiSearchHandlerIsNotStarted() {
+        val context = RuntimeEnvironment.getApplication()
+        val intent = samsungSearchIntent(SAMSUNG_HOME_PACKAGE, Intent.ACTION_SEARCH, "Camera")
+        val info = finderResolveInfo(exported = true).apply {
+            activityInfo.packageName = SAMSUNG_HOME_PACKAGE
+            activityInfo.name = "$SAMSUNG_HOME_PACKAGE.ProtectedSearchFixture"
+            activityInfo.permission = "com.example.ungranted.FINDER"
+        }
+        shadowOf(context.packageManager).setResolveInfosForIntent(intent, listOf(info))
+        assertFalse(launchSamsungFinder(context, "Camera"))
+        assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test
     fun finderSearchTargetsSamsungPackageInsteadOfWebProvider() {
         val intent = finderSearchIntent("Máy ảnh")
 
@@ -120,6 +251,7 @@ class SystemSearchTest {
                 packageName = SAMSUNG_FINDER_PACKAGE
                 name = "$SAMSUNG_FINDER_PACKAGE.SearchActivity"
                 this.exported = exported
+                enabled = true
             }
         }
 }

@@ -117,7 +117,9 @@ class SettingsNavigationTest {
         }
 
         compose.onNodeWithTag("settings_tab_drawer").performClick()
-        compose.onNodeWithText("DANH SÁCH ỨNG DỤNG").assertExists()
+        compose.onNodeWithText("LƯỚI ỨNG DỤNG").assertExists()
+        compose.onNodeWithText("DANH SÁCH ỨNG DỤNG").assertDoesNotExist()
+        compose.onNodeWithText("Hiện chữ cái A–Z").assertDoesNotExist()
         compose.onNodeWithTag("settings_tab_system").performClick()
         compose.onNodeWithContentDescription("Quay lại").performClick()
         compose.onNodeWithContentDescription("Đóng tùy chỉnh nâng cao").performClick()
