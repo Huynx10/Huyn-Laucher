@@ -134,26 +134,20 @@ fun TileView(
         RoundedCornerShape(settings.tileCornerRadiusDp.dp)
     }
 
-    val effectiveOpacity = when {
-        settings.wp10TileStyle == Wp10TileStyle.CRYSTAL_CLEAR -> 0f
-        settings.wp10TileStyle == Wp10TileStyle.CLASSIC_METRO -> 1f
-        else -> settings.tileOpacity.coerceIn(0f, 1f)
-    }
-
-    val isHighlyTransparent = effectiveOpacity < 0.35f ||
-        settings.wp10TileStyle == Wp10TileStyle.CRYSTAL_CLEAR ||
-        settings.wp10TileStyle == Wp10TileStyle.FLUENT_ACRYLIC
+    val tileSurface = resolveTileSurface(settings, tile.showTileBackgroundOverride)
+    val effectiveOpacity = tileSurface.opacity
+    val isHighlyTransparent = tileSurface.isHighlyTransparent
 
     val tileBackgroundBrush: Brush = remember(
-        settings.wp10TileStyle,
+        tileSurface.style,
         effectiveOpacity,
         accent.color
     ) {
         when {
-            settings.wp10TileStyle == Wp10TileStyle.CRYSTAL_CLEAR -> {
+            tileSurface.style == Wp10TileStyle.CRYSTAL_CLEAR -> {
                 ClearTileGradientBrush
             }
-            settings.wp10TileStyle == Wp10TileStyle.FLUENT_ACRYLIC -> {
+            tileSurface.style == Wp10TileStyle.FLUENT_ACRYLIC -> {
                 val tintAlpha = effectiveOpacity.coerceIn(0.08f, 0.72f)
                 Brush.linearGradient(
                     colors = listOf(
@@ -163,7 +157,7 @@ fun TileView(
                     )
                 )
             }
-            settings.wp10TileStyle == Wp10TileStyle.CLASSIC_METRO -> {
+            tileSurface.style == Wp10TileStyle.CLASSIC_METRO -> {
                 Brush.verticalGradient(
                     listOf(accent.color, accent.color)
                 )
@@ -250,7 +244,7 @@ fun TileView(
                 rotationZ = wiggleAngle
             }
             .clip(cornerShape)
-            .then(if (tile.showTileBackgroundOverride != false) Modifier.background(tileBackgroundBrush) else Modifier)
+            .then(if (tileSurface.visible) Modifier.background(tileBackgroundBrush) else Modifier)
             .then(
                 when {
                     isResizingActive -> Modifier.border(2.5.dp, Color(0xFF3AA0FF), cornerShape)
@@ -274,7 +268,7 @@ fun TileView(
                 }
             )
     ) {
-        if (tile.showTileBackgroundOverride != false && settings.wp10TileStyle == Wp10TileStyle.FLUENT_ACRYLIC && !isTileSelected && !isBatterySaverActive) {
+        if (tileSurface.visible && tileSurface.style == Wp10TileStyle.FLUENT_ACRYLIC && !isTileSelected && !isBatterySaverActive) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -321,7 +315,7 @@ fun TileView(
             if (tile.notificationCount > 0 && !isTileSelected) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(notificationBadgeAlignment(tile.resolvedIconPosition(settings)))
                         .padding(6.dp)
                         .size(20.dp)
                         .clip(CircleShape)

@@ -34,6 +34,37 @@ import com.example.data.model.LauncherSettings
 import com.example.data.model.TileEntity
 import com.example.data.model.TileIconPosition
 import com.example.data.model.TileType
+import com.example.data.model.Wp10TileStyle
+
+/** Explicit visibility is independent of the inherited transparent theme. */
+internal data class TileSurfaceState(
+    val visible: Boolean,
+    val style: Wp10TileStyle,
+    val opacity: Float
+) {
+    val isHighlyTransparent: Boolean
+        get() = !visible || opacity < 0.35f ||
+            style == Wp10TileStyle.CRYSTAL_CLEAR || style == Wp10TileStyle.FLUENT_ACRYLIC
+
+    fun hasDecorativeBorder(settings: LauncherSettings, override: Boolean?): Boolean =
+        override ?: ((settings.wp10RevealBorder && isHighlyTransparent) || settings.miuiGlassBorder)
+}
+
+internal fun resolveTileSurface(settings: LauncherSettings, override: Boolean?): TileSurfaceState {
+    val style = settings.wp10TileStyle
+    val opacity = when (style) {
+        Wp10TileStyle.CRYSTAL_CLEAR -> 0f
+        Wp10TileStyle.CLASSIC_METRO -> 1f
+        else -> settings.tileOpacity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.65f
+    }
+    if (override == true && (style == Wp10TileStyle.CRYSTAL_CLEAR || opacity <= 0.02f)) {
+        return TileSurfaceState(true, Wp10TileStyle.TINTED_TRANSLUCENT, 0.65f)
+    }
+    return TileSurfaceState(override != false, style, opacity)
+}
+
+internal fun notificationBadgeAlignment(iconPosition: TileIconPosition): Alignment =
+    if (iconPosition == TileIconPosition.BOTTOM_END) Alignment.TopStart else Alignment.BottomEnd
 
 internal fun TileIconPosition.asTileAlignment(): Alignment = when (this) {
     TileIconPosition.TOP_START -> Alignment.TopStart
@@ -181,9 +212,12 @@ internal fun TileAppearanceDialog(
                         val previewWidth = minOf((maxWidth - 20.dp).coerceAtLeast(24.dp), 192.dp, 92.dp * ratio)
                         val previewHeight = (previewWidth / ratio).coerceIn(20.dp, 92.dp)
                         val previewShape = RoundedCornerShape(settings.tileCornerRadiusDp.coerceIn(0, 24).dp)
+                        val previewSurface = resolveTileSurface(settings, draft.background)
+                        val previewOpacity = if (previewSurface.style == Wp10TileStyle.FLUENT_ACRYLIC)
+                            previewSurface.opacity.coerceIn(0.08f, 0.72f) else previewSurface.opacity
                         Box(Modifier.size(previewWidth, previewHeight)
-                            .background(if (draft.background != false) accentColor.copy(alpha = 0.65f) else Color.Transparent, previewShape)
-                            .then(if (draft.border ?: (settings.wp10RevealBorder || settings.miuiGlassBorder))
+                            .background(if (previewSurface.visible) accentColor.copy(alpha = previewOpacity) else Color.Transparent, previewShape)
+                            .then(if (previewSurface.hasDecorativeBorder(settings, draft.border))
                                 Modifier.border(1.dp, Color.White.copy(alpha = 0.75f), previewShape) else Modifier)
                             .padding(5.dp)) {
                             if (hasIcon) {
